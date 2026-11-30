@@ -98,7 +98,6 @@
   --tag-success-fg: #15803d;
 
   /* Wordmark — the "Big Ding" logotype only, never body/UI text. Loaded via index.html <link>. */
-  --font-logo: "Pacifico", cursive;
 }
 
 /*

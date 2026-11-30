@@ -2,6 +2,7 @@
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const compression = require("compression");
 const rateLimit = require("express-rate-limit");
 
 const app = express();
@@ -10,6 +11,8 @@ app.set("trust proxy", 1);
 // 미들웨어
 // Helmet: 클릭재킹, MIME 스니핑 등을 막는 표준 보안 HTTP 헤더를 자동으로 붙여준다.
 app.use(helmet());
+// API 응답(JSON)을 gzip으로 압축해 보낸다 — 게시글·피드 목록이 휴대폰 데이터망에서 훨씬 빨리 도착한다
+app.use(compression());
 // 허용 origin: 웹(CLIENT_URL, Vercel 배포 주소) + Capacitor로 감싼 iOS/Android 네이티브 앱.
 // 네이티브 앱은 브라우저가 아니라 WebView라서 기기마다 주소가 고정이고(기본적으로
 // https://localhost, 구버전 iOS는 capacitor://localhost), 그래서 이 두 값은 하드코딩해도 안전하다.

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { io, Socket } from "socket.io-client";
+import type { Socket } from "socket.io-client";
 
 // api/index.ts의 resolveEnvHost와 동일한 이유: .env의 localhost를 다른 기기에서 그대로 쓰면
 // 소켓 연결이 실패한다. localhost로 설정돼 있는데 지금 브라우저는 localhost가 아니라면,
@@ -31,13 +31,18 @@ export const useSocket = (token: string | null) => {
       return;
     }
 
-    const instance = io(SOCKET_URL, {
-      auth: { token },
+    // socket.io 라이브러리(약 20KB)는 채팅 연결이 실제로 필요할 때 받아서 첫 화면 JS를 줄인다
+    let instance: Socket | null = null;
+    let cancelled = false;
+    import("socket.io-client").then(({ io }) => {
+      if (cancelled) return;
+      instance = io(SOCKET_URL, { auth: { token } });
+      setSocket(instance);
     });
-    setSocket(instance);
 
     return () => {
-      instance.disconnect();
+      cancelled = true;
+      instance?.disconnect();
       setSocket(null);
     };
   }, [token]);

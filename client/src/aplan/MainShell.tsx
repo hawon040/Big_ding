@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import api from "@/api";
 import { meApi, notificationApi } from "@/api/aplan";
 import type { ChatTarget, GroupChat } from "@/api/chat";
@@ -7,24 +7,58 @@ import { HomeScreen } from "@/aplan/screens/HomeScreen";
 import { CommunityScreen } from "@/aplan/screens/CommunityScreen";
 import { SearchScreen } from "@/aplan/screens/SearchScreen";
 import { MyScreen } from "@/aplan/screens/MyScreen";
-import { NotificationScreen } from "@/aplan/screens/NotificationScreen";
-import { PostDetailScreen } from "@/aplan/screens/PostDetailScreen";
-import { WriteScreen } from "@/aplan/screens/WriteScreen";
-import { SettingsScreen } from "@/aplan/screens/SettingsScreen";
-import { OnboardingScreen } from "@/aplan/screens/OnboardingScreen";
-import { ProfileScreen } from "@/aplan/screens/ProfileScreen";
-import { FeedWriteScreen } from "@/aplan/screens/FeedWriteScreen";
-import { FeedDetailScreen } from "@/aplan/screens/FeedDetailScreen";
-import { ChatListScreen } from "@/aplan/screens/ChatListScreen";
-import { ChatRoomScreen } from "@/aplan/screens/ChatRoomScreen";
-import { GroupChatPickerScreen } from "@/aplan/screens/GroupChatPickerScreen";
-import { FollowListScreen, type FollowTab } from "@/aplan/screens/FollowListScreen";
-import { EditProfileScreen } from "@/aplan/screens/EditProfileScreen";
+import type { FollowTab } from "@/aplan/screens/FollowListScreen";
 import { EmptyState } from "@/aplan/components/States";
+import { OnboardingScreen } from "@/aplan/screens/OnboardingScreen";
 import type { BoardKey } from "@/constants/boards";
 import type { TopicKey } from "@/constants/topics";
 import "@/styles/aplan-tokens.css";
 import { resyncPush } from "@/utils/webPush";
+
+// ── 처음 화면(홈·검색·커뮤니티·MY 탭)에 필요 없는 화면은 따로 떼어 나중에 받는다 ──
+// 앱을 켤 때 받는 JS가 줄어 첫 화면이 빨리 뜬다. 첫 화면이 뜬 뒤 쉬는 시간에 미리 받아두고(prefetchScreens),
+// 서비스 워커도 전부 캐시하므로 실제로 화면을 열 때 기다리는 일은 거의 없다.
+const screenLoaders = {
+  NotificationScreen: () => import("@/aplan/screens/NotificationScreen").then((m) => ({ default: m.NotificationScreen })),
+  PostDetailScreen: () => import("@/aplan/screens/PostDetailScreen").then((m) => ({ default: m.PostDetailScreen })),
+  WriteScreen: () => import("@/aplan/screens/WriteScreen").then((m) => ({ default: m.WriteScreen })),
+  SettingsScreen: () => import("@/aplan/screens/SettingsScreen").then((m) => ({ default: m.SettingsScreen })),
+  ProfileScreen: () => import("@/aplan/screens/ProfileScreen").then((m) => ({ default: m.ProfileScreen })),
+  FeedWriteScreen: () => import("@/aplan/screens/FeedWriteScreen").then((m) => ({ default: m.FeedWriteScreen })),
+  FeedDetailScreen: () => import("@/aplan/screens/FeedDetailScreen").then((m) => ({ default: m.FeedDetailScreen })),
+  ChatListScreen: () => import("@/aplan/screens/ChatListScreen").then((m) => ({ default: m.ChatListScreen })),
+  ChatRoomScreen: () => import("@/aplan/screens/ChatRoomScreen").then((m) => ({ default: m.ChatRoomScreen })),
+  GroupChatPickerScreen: () => import("@/aplan/screens/GroupChatPickerScreen").then((m) => ({ default: m.GroupChatPickerScreen })),
+  EditProfileScreen: () => import("@/aplan/screens/EditProfileScreen").then((m) => ({ default: m.EditProfileScreen })),
+  FollowListScreen: () => import("@/aplan/screens/FollowListScreen").then((m) => ({ default: m.FollowListScreen })),
+};
+const NotificationScreen = lazy(screenLoaders.NotificationScreen);
+const PostDetailScreen = lazy(screenLoaders.PostDetailScreen);
+const WriteScreen = lazy(screenLoaders.WriteScreen);
+const SettingsScreen = lazy(screenLoaders.SettingsScreen);
+const ProfileScreen = lazy(screenLoaders.ProfileScreen);
+const FeedWriteScreen = lazy(screenLoaders.FeedWriteScreen);
+const FeedDetailScreen = lazy(screenLoaders.FeedDetailScreen);
+const ChatListScreen = lazy(screenLoaders.ChatListScreen);
+const ChatRoomScreen = lazy(screenLoaders.ChatRoomScreen);
+const GroupChatPickerScreen = lazy(screenLoaders.GroupChatPickerScreen);
+const EditProfileScreen = lazy(screenLoaders.EditProfileScreen);
+const FollowListScreen = lazy(screenLoaders.FollowListScreen);
+
+let prefetched = false;
+function prefetchScreens() {
+  if (prefetched) return;
+  prefetched = true;
+  const run = () => Object.values(screenLoaders).forEach((load) => load().catch(() => {}));
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+  if (idle) idle(run);
+  else setTimeout(run, 1500);
+}
+
+// 떼어낸 화면을 처음 열 때 잠깐 보이는 빈 화면 (배경색만)
+function ScreenFallback() {
+  return <div className="h-dvh w-full" style={{ background: "var(--a-color-bg)" }} aria-busy="true" />;
+}
 
 type WriteTarget = { mode: "create"; board: BoardKey | null } | { mode: "edit"; postId: string };
 
@@ -50,7 +84,17 @@ interface MainShellProps {
 
 // A안 메인 화면 틀: 탭별 화면 + 하단 탭바(홈·검색·커뮤니티·알림·MY).
 // 미읽음 알림·메시지 수는 탭 진입 시와 30초 간격으로 새로 불러온다(실시간 푸시는 범위 밖).
-export function MainShell({ initialTab = "home" }: MainShellProps) {
+export function MainShell(props: MainShellProps) {
+  useEffect(prefetchScreens, []);
+  // 상태는 MainShellInner가 갖고 있고, 떼어낸 화면을 받는 동안에도 그대로 유지된다
+  return (
+    <Suspense fallback={<ScreenFallback />}>
+      <MainShellInner {...props} />
+    </Suspense>
+  );
+}
+
+function MainShellInner({ initialTab = "home" }: MainShellProps) {
   // 알림은 탭이 아니라 홈 알림 버튼으로 여는 화면이다 (개발 미리보기의 initialTab="notifications"도 이쪽으로 연다)
   const [tab, setTab] = useState<MainTab>(initialTab === "notifications" ? "home" : initialTab);
   // 검색 "취소"로 돌아갈 직전 탭 (검색 외의 탭만 기억한다)
