@@ -29,7 +29,9 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
+// 요청 값에 섞여 들어온 MongoDB 연산자($ne, $gt 등)를 지운다 (NoSQL 주입 방지)
+app.use(require("./middleware/stripMongoOperators"));
 
 // 개발 환경(로컬 npm run dev)에서는 프론트 폴링(2~3초 간격 새로고침)이 많아
 // 제한이 너무 빡빡하면 정상 사용도 막혀버린다. 배포 환경(production)에서만
@@ -40,6 +42,8 @@ const isProd = process.env.NODE_ENV === "production";
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: isProd ? 10 : 100,
+  // 성공한 로그인은 세지 않는다: 학교 와이파이처럼 IP 하나를 여럿이 쓰면 정상 로그인만으로 막히던 문제
+  skipSuccessfulRequests: true,
   message: { message: "너무 많은 요청을 시도했습니다. 잠시 후 다시 시도해주세요." },
   standardHeaders: true,
   legacyHeaders: false,

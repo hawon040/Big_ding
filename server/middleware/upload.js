@@ -1,4 +1,5 @@
 const multer = require("multer");
+const { clean } = require("./stripMongoOperators");
 
 // 모든 업로드 이미지(게시글/아바타/채팅)는 Cloudinary로 바로 올라가므로 디스크에 남기지 않는다.
 const uploader = multer({
@@ -18,7 +19,11 @@ const uploader = multer({
 module.exports = {
   single: (fieldName) => (req, res, next) => {
     uploader.single(fieldName)(req, res, (err) => {
-      if (!err) return next();
+      // multer는 "a[b]" 같은 필드 이름을 객체로 풀기 때문에, 파싱이 끝난 본문에서도 MongoDB 연산자를 다시 지운다
+      if (!err) {
+        clean(req.body);
+        return next();
+      }
       if (err.code === "LIMIT_FILE_SIZE") {
         return res.status(400).json({ message: "이미지 용량은 10MB 이하만 가능합니다." });
       }
@@ -31,7 +36,11 @@ module.exports = {
   // 게시물 사진 여러 장 첨부처럼 한 번에 여러 파일을 받아야 할 때 사용한다.
   array: (fieldName, maxCount) => (req, res, next) => {
     uploader.array(fieldName, maxCount)(req, res, (err) => {
-      if (!err) return next();
+      // multer는 "a[b]" 같은 필드 이름을 객체로 풀기 때문에, 파싱이 끝난 본문에서도 MongoDB 연산자를 다시 지운다
+      if (!err) {
+        clean(req.body);
+        return next();
+      }
       if (err.code === "LIMIT_FILE_SIZE") {
         return res.status(400).json({ message: "이미지 용량은 10MB 이하만 가능합니다." });
       }

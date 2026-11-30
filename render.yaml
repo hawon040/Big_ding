@@ -24,3 +24,6 @@ services:
         sync: false
       - key: VAPID_PRIVATE_KEY
         sync: false
+      # 가입용 교수별 인증번호 JSON (예: {"유진호":"4821"}). 코드에 적지 말고 대시보드에서 입력
+      - key: PROFESSOR_CODES
+        sync: false

@@ -28,9 +28,16 @@
   --a-radius-control: 12px; /* 입력칸·주 버튼 */
   --a-radius-pill: 999px;
 
-  /* 화면: 기준 360×780, 넓은 화면에서는 최대 480px로 가운데 정렬 */
+  /* 화면: 기준 360×780. 휴대폰(폴더블 펼친 화면·작은 태블릿 포함)은 화면 폭을 꽉 채우고,
+     PC·큰 태블릿처럼 넓은 화면에서만 최대 480px로 가운데 정렬한다 (아래 @media) */
   --a-screen-min: 360px;
+  --a-screen-max: 100%;
+}
+
+@media (min-width: 900px) {
+  :root {
     --a-screen-max: 480px;
+  }
 }
 
 /* 다크 모드: <html data-theme="dark">일 때 색상 변수만 덮어쓴다 */

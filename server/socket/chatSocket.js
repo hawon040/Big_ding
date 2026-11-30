@@ -38,7 +38,7 @@ const initSocket = (server) => {
   io.use((socket, next) => {
     try {
       const token = socket.handshake.auth.token;
-      socket.user = jwt.verify(token, process.env.JWT_SECRET);
+      socket.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
       next();
     } catch {
       next(new Error("인증 실패"));

@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Bell, BellOff, ChevronLeft, Plus, Send } from "lucide-react";
 import { feedPostApi, storyApi, tagAlertApi } from "@/api/aplan";
 import type { FeedItem, StoryTrayItem } from "@/types/aplan";
 import { IconButton } from "@/aplan/components/IconButton";
 import { FeedCard } from "@/aplan/components/FeedCard";
 import { FeedStoryViewer } from "@/aplan/components/FeedStoryViewer";
-import { StoryAdd } from "@/aplan/components/StoryAdd";
 import { StoryTray } from "@/aplan/components/StoryTray";
 import { StoryViewer } from "@/aplan/components/StoryViewer";
 import { EmptyState, ErrorState, PostCardSkeleton, PostListSkeleton } from "@/aplan/components/States";
@@ -14,6 +13,9 @@ import { useFeedActions } from "@/aplan/hooks/useFeedActions";
 import { alertDialog, confirmDialog } from "@/aplan/components/Dialog";
 import { FeedEditScreen } from "@/aplan/screens/FeedEditScreen";
 import "@/styles/aplan-tokens.css";
+
+// 스토리 편집기(손가락 확대·회전)는 스토리를 올릴 때만 받는다 — 첫 화면 JS를 가볍게
+const StoryAdd = lazy(() => import("@/aplan/components/StoryAdd").then((m) => ({ default: m.StoryAdd })));
 
 interface HomeScreenProps {
   unreadMessages: number;
@@ -179,6 +181,7 @@ export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, on
         />
       )}
       {storyFile && (
+        <Suspense fallback={<div className="fixed inset-0 z-[70]" style={{ background: "#000" }} aria-busy="true" />}>
         <StoryAdd
           initialFile={storyFile}
           onClose={() => setStoryFile(null)}
@@ -187,6 +190,7 @@ export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, on
             loadTray();
           }}
         />
+        </Suspense>
       )}
     </div>
   );

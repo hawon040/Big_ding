@@ -223,6 +223,8 @@ export interface StoryText {
   y: number;
   size: number;
   color: string;
+  /** 두 손가락으로 돌린 각도(도). 예전 스토리에는 없다 */
+  rotation?: number;
 }
 
 export interface StoryItem {

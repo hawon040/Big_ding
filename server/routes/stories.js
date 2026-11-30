@@ -17,7 +17,7 @@ const CAPTION_MAX = 100;
 const MAX_TEXTS = 5;
 const TEXT_MAX = 100;
 const SIZE_MIN = 0.03;
-const SIZE_MAX = 0.2;
+const SIZE_MAX = 0.3;
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 // 사진 위 글 검증: [{ text, x, y, size, color }] — 좌표·크기는 사진 대비 비율
@@ -35,7 +35,10 @@ const parseTexts = (raw) => {
     if (x < 0 || x > 1 || y < 0 || y > 1) v.fail("글 위치가 사진 밖입니다.");
     if (size < SIZE_MIN || size > SIZE_MAX) v.fail("글 크기가 올바르지 않습니다.");
     const color = COLOR_RE.test(t.color) ? t.color.toLowerCase() : "#ffffff";
-    return { text: filterProfanity(text), x, y, size, color };
+    // 두 손가락으로 돌린 각도(도). 없으면 0, -180~180으로 맞춘다
+    const rotation = t.rotation === undefined ? 0 : num(t.rotation);
+    const rot = ((((rotation + 180) % 360) + 360) % 360) - 180;
+    return { text: filterProfanity(text), x, y, size, color, rotation: Math.round(rot * 10) / 10 };
   });
 };
 
@@ -47,7 +50,7 @@ const toStory = (s, meId) => {
     id: String(s._id),
     image: s.image,
     caption: s.caption || "",
-    texts: (s.texts || []).map(({ text, x, y, size, color }) => ({ text, x, y, size, color })),
+    texts: (s.texts || []).map(({ text, x, y, size, color, rotation }) => ({ text, x, y, size, color, rotation: rotation || 0 })),
     createdAt: s.createdAt,
     isMine: mine,
     viewed: mine || includesId(s.viewers, meId),

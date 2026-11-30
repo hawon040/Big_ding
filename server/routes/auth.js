@@ -6,12 +6,28 @@ const User = require("../models/User");
 const auth = require("../middleware/authMiddleware");
 const { checkAndRecordAttempt, resetAttempts } = require("../utils/codeAttemptLimiter");
 
-// 교수별 인증번호 설정 (관리자가 직접 관리) - 중복 제거를 위해 상단으로 분리
-const professorCodes = {
-  "유진호": "11",
-  "차대현": "22",
-  "홍진근": "33",
-};
+// 교수별 인증번호 (가입 시 학과 학생인지 확인). 공개 저장소에 적어두면 누구나 볼 수 있으므로
+// 서버 환경변수 PROFESSOR_CODES(JSON, 예: {"유진호":"4821","차대현":"…"})에서 읽는다.
+// 환경변수가 없으면 예전 값으로 동작하되 경고를 남긴다 — Render에 새 코드를 넣으면 예전 값은 더 이상 쓰이지 않는다.
+const LEGACY_PROFESSOR_CODES = { "유진호": "11", "차대현": "22", "홍진근": "33" };
+const professorCodes = (() => {
+  try {
+    const parsed = JSON.parse(process.env.PROFESSOR_CODES || "null");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return Object.fromEntries(Object.entries(parsed).filter(([, v]) => typeof v === "string" && v));
+    }
+  } catch {
+    console.error("PROFESSOR_CODES 환경변수가 올바른 JSON이 아닙니다.");
+  }
+  if (process.env.NODE_ENV === "production") {
+    console.warn("⚠️ PROFESSOR_CODES 환경변수가 없어 공개된 예전 교수 인증번호를 사용합니다. Render에서 설정해주세요.");
+  }
+  return LEGACY_PROFESSOR_CODES;
+})();
+// 문자열이 아닌 값({…}, 배열 등)으로는 절대 통과하지 못하게 한다
+const professorCodeMatches = (professor, code) =>
+  typeof professor === "string" && typeof code === "string" &&
+  Object.prototype.hasOwnProperty.call(professorCodes, professor) && professorCodes[professor] === code;
 
 // 하이픈/공백을 없앤 숫자만 남긴 전화번호. 같은 번호를 다르게 입력해도(010-1234-5678 vs
 // 01012345678) 동일하게 비교할 수 있도록 저장/비교 전에 항상 이 형태로 정규화한다.
@@ -68,7 +84,7 @@ router.post("/verify-code", async (req, res) => {
     if (!guardCodeAttempt(res, studentId)) return;
 
     // 해당 교수의 인증번호와 비교
-    if (professorCodes[professor] !== code) {
+    if (!professorCodeMatches(professor, code)) {
       return res.status(401).json({ message: "인증번호가 올바르지 않습니다." });
     }
 
@@ -122,7 +138,7 @@ router.post("/register", async (req, res) => {
     if (!guardCodeAttempt(res, studentId)) return;
 
     // 교수별 인증번호 검증
-    if (professorCodes[professor] !== code) {
+    if (!professorCodeMatches(professor, code)) {
       return res.status(401).json({ message: "인증번호가 올바르지 않습니다." });
     }
 

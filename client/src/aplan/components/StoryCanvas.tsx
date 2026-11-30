@@ -95,7 +95,7 @@ export function StoryCanvas({ src, texts, alt = "", editor }: StoryCanvasProps) 
                 style={{
                   left: `${t.x * 100}%`,
                   top: `${t.y * 100}%`,
-                  transform: "translate(-50%, -50%)",
+                  transform: `translate(-50%, -50%) rotate(${t.rotation ?? 0}deg)`,
                   maxWidth: "92%",
                   fontSize: `${t.size * 100}cqw`,
                   lineHeight: 1.2,

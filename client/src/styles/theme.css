@@ -136,6 +136,9 @@
   */
   html {
     font-size: var(--font-size);
+    /* 휴대폰을 가로로 돌리거나 시스템 글꼴 설정 때문에 브라우저가 글자를 멋대로 키우지 않게 */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   h1, h2, h3, h4, label, button, input, textarea, select {

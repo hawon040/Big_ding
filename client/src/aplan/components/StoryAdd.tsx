@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus, Trash2, Type, X } from "lucide-react";
+import { ImagePlus, RotateCcw, Trash2, Type, X } from "lucide-react";
 import { storyApi } from "@/api/aplan";
 import type { StoryText } from "@/types/aplan";
 import { PrimaryButton } from "./PrimaryButton";
-import { StoryCanvas } from "./StoryCanvas";
+import { PHOTO_RESET, StoryEditorCanvas, TEXT_SIZE_MAX, TEXT_SIZE_MIN, type PhotoTransform, type StoryEditorHandle } from "./StoryEditorCanvas";
 
 const MAX_TEXTS = 5;
 const TEXT_MAX = 100;
-const SIZE_MIN = 0.04;
-const SIZE_MAX = 0.16;
+const SIZE_MIN = TEXT_SIZE_MIN;
+const SIZE_MAX = TEXT_SIZE_MAX;
 const DEFAULT_SIZE = 0.08;
 const COLORS = ["#ffffff", "#000000", "#ffe066", "#ff6b9d", "#4dabf7", "#69db7c"];
 const COLOR_NAMES: Record<string, string> = {
@@ -22,10 +22,13 @@ interface StoryAddProps {
   onPosted: () => void;
 }
 
-// 스토리에 추가: 사진 위에 글을 여러 개 얹을 수 있다. 글은 끌어서 위치를 옮기고, 선택하면 아래 패널에서
-// 내용·크기·색을 바꾸거나 지운다. 위치·크기는 사진 대비 비율로 저장돼 보는 쪽 화면에서도 같은 모양이다.
+// 스토리에 추가 (인스타그램식): 9:16 틀 안에서 사진을 손가락으로 옮기고, 두 손가락으로 확대·축소·회전한다.
+// 글도 똑같이 끌어서 옮기고 두 손가락으로 크기·각도를 바꾼다. 글을 누르면 아래 패널에서 내용·색을 바꾸거나 지운다.
+// 공유할 때 사진은 보이는 모양 그대로 1080×1920으로 구워 올리고, 글은 위치·크기·각도를 비율로 저장한다.
 export function StoryAdd({ initialFile, onClose, onPosted }: StoryAddProps) {
   const [file, setFile] = useState<File>(initialFile);
+  const [photo, setPhoto] = useState<PhotoTransform>(PHOTO_RESET);
+  const editorRef = useRef<StoryEditorHandle>(null);
   const [texts, setTexts] = useState<StoryText[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +51,7 @@ export function StoryAdd({ initialFile, onClose, onPosted }: StoryAddProps) {
 
   const addText = () => {
     if (texts.length >= MAX_TEXTS) return;
-    setTexts((prev) => [...prev, { text: "", x: 0.5, y: 0.5, size: DEFAULT_SIZE, color: COLORS[0] }]);
+    setTexts((prev) => [...prev, { text: "", x: 0.5, y: 0.5, size: DEFAULT_SIZE, color: COLORS[0], rotation: 0 }]);
     setSelected(texts.length);
     // 새 글을 바로 입력할 수 있게 입력칸에 포커스 (패널이 그려진 다음 프레임)
     requestAnimationFrame(() => textInputRef.current?.focus());
@@ -65,17 +68,18 @@ export function StoryAdd({ initialFile, onClose, onPosted }: StoryAddProps) {
     setBusy(true);
     setError(null);
     try {
-      const filled = texts.filter((t) => t.text.trim()).map((t) => ({ ...t, text: t.text.trim() }));
-      await storyApi.create(file, filled);
+      const filled = texts.filter((t) => t.text.trim()).map((t) => ({ ...t, text: t.text.trim(), rotation: t.rotation ?? 0 }));
+      const baked = await editorRef.current!.bake();
+      await storyApi.create(baked, filled);
       onPosted();
     } catch (err: any) {
-      setError(err?.response?.data?.message || "올리지 못했어요. 잠시 후 다시 시도해주세요.");
+      setError(err?.response?.data?.message || err?.message || "올리지 못했어요. 잠시 후 다시 시도해주세요.");
       setBusy(false);
     }
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="스토리에 추가" className="fixed inset-0 z-[70] flex justify-center" style={{ background: "#000" }}>
+    <div role="dialog" aria-modal="true" aria-label="스토리에 추가" className="fixed inset-0 z-[70] flex justify-center" style={{ background: "#000", paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
       <div className="flex h-full w-full max-w-[var(--a-screen-max)] flex-col" style={{ fontFamily: "var(--a-font-sans)" }}>
         <header className="flex shrink-0 items-center gap-[12px] px-[16px] py-[14px]">
           <button type="button" onClick={onClose} aria-label="닫기" className="flex border-0 bg-transparent p-0">
@@ -94,14 +98,18 @@ export function StoryAdd({ initialFile, onClose, onPosted }: StoryAddProps) {
         </header>
 
         <div className="min-h-0 flex-1 px-[12px]">
-          <StoryCanvas
+          <StoryEditorCanvas
+            ref={editorRef}
             src={preview}
+            photo={photo}
+            onPhotoChange={setPhoto}
             texts={texts}
-            alt="선택한 사진"
-            editor={{ selected, onSelect: setSelected, onMove: (i, x, y) => patch(i, { x, y }), placeholder: "글 입력" }}
+            onTextChange={(i, t) => setTexts((prev) => prev.map((old, j) => (j === i ? t : old)))}
+            selected={selected}
+            onSelect={setSelected}
           />
         </div>
-        <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setFile(f); }} />
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { setFile(f); setPhoto(PHOTO_RESET); } }} />
 
         <div className="flex shrink-0 flex-col gap-[10px] px-[16px] pt-[12px] pb-[20px]">
           {current && selected !== null ? (
@@ -151,12 +159,23 @@ export function StoryAdd({ initialFile, onClose, onPosted }: StoryAddProps) {
             </div>
           ) : (
             <p className="m-0 text-center text-[12px] leading-[14px]" style={{ color: "rgba(255,255,255,0.7)" }}>
-              {texts.length === 0 ? "오른쪽 위 Aa로 사진 위에 글을 올릴 수 있어요" : "글을 끌어서 옮기고, 눌러서 수정하세요"}
+              {texts.length === 0
+                ? "두 손가락으로 사진을 키우고 돌려보세요 · 오른쪽 위 Aa로 글 추가"
+                : "글도 두 손가락으로 크기·각도를 바꿀 수 있어요 · 눌러서 수정"}
             </p>
           )}
 
           {error && <p role="alert" className="m-0 text-[12px] leading-[14px]" style={{ color: "#ff7a7a" }}>{error}</p>}
           <div className="flex gap-[8px]">
+            <button
+              type="button"
+              onClick={() => setPhoto(PHOTO_RESET)}
+              aria-label="사진 위치·크기 원래대로"
+              className="flex shrink-0 items-center justify-center border border-solid bg-transparent px-[16px] py-[15px]"
+              style={{ borderColor: "rgba(255,255,255,0.35)", borderRadius: "var(--a-radius-control)", color: "#fff" }}
+            >
+              <RotateCcw size={20} strokeWidth={1.5} aria-hidden />
+            </button>
             <button type="button" onClick={() => fileRef.current?.click()} aria-label="사진 다시 선택" className="flex shrink-0 items-center justify-center border border-solid bg-transparent px-[16px] py-[15px]" style={{ borderColor: "rgba(255,255,255,0.35)", borderRadius: "var(--a-radius-control)", color: "#fff" }}>
               <ImagePlus size={20} strokeWidth={1.5} aria-hidden />
             </button>

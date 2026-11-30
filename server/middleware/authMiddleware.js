@@ -6,7 +6,7 @@ module.exports = async (req, res, next) => {
   if (!token) return res.status(401).json({ message: "토큰이 없습니다." });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
     req.user = decoded;
 
     // 관리자가 차단(ban)한 계정은 세션이 남아있어도 다음 요청부터 즉시 막는다.

@@ -13,8 +13,9 @@ const storySchema = new mongoose.Schema({
       text: { type: String, required: true, maxlength: 100 },
       x: { type: Number, required: true, min: 0, max: 1 },
       y: { type: Number, required: true, min: 0, max: 1 },
-      size: { type: Number, required: true, min: 0.03, max: 0.2 },
+      size: { type: Number, required: true, min: 0.03, max: 0.3 },
       color: { type: String, default: "#ffffff" },
+      rotation: { type: Number, default: 0, min: -180, max: 180 }, // 두 손가락으로 돌린 각도(도)
     }, { _id: false })],
     default: [],
   },
