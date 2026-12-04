@@ -6,8 +6,8 @@ import { TextField } from "@/aplan/components/TextField";
 import { BottomSheet } from "@/aplan/components/BottomSheet";
 import { alertDialog } from "@/aplan/components/Dialog";
 import { ErrorState, Skeleton } from "@/aplan/components/States";
-import { BlockedUsersScreen } from "@/aplan/screens/BlockedUsersScreen";
-import { InquiryScreen, MyReportsScreen } from "@/aplan/screens/InquiryScreen";
+import { SafetyHistoryScreen } from "@/aplan/screens/SafetyHistoryScreen";
+import { InquiryScreen } from "@/aplan/screens/InquiryScreen";
 import { AdminScreen } from "@/aplan/screens/AdminScreen";
 import { EditProfileScreen } from "@/aplan/screens/EditProfileScreen";
 import { applyTheme } from "@/aplan/theme";
@@ -21,18 +21,17 @@ interface SettingsScreenProps {
   /** 아직 없는 화면들 — 만들어지면 연결 */
   onEditProfile?: () => void;
   onChangePassword?: () => void;
-  onOpenAnnouncements?: () => void;
 }
 
 // A-08 설정 (Figma 2:465).
-export function SettingsScreen({ onBack, onOpenAnnouncements }: SettingsScreenProps) {
+export function SettingsScreen({ onBack }: SettingsScreenProps) {
   useSwipeBack(onBack);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   // 설정 위에 쌓이는 하위 화면
-  const [sub, setSub] = useState<"blocked" | "inquiry" | "reports" | "admin" | "profile" | null>(null);
+  const [sub, setSub] = useState<"safety" | "inquiry" | "admin" | "profile" | null>(null);
 
   const load = () => {
     setError(null);
@@ -61,9 +60,8 @@ export function SettingsScreen({ onBack, onOpenAnnouncements }: SettingsScreenPr
   if (sub) {
     const close = () => setSub(null);
     return sub === "profile" ? <EditProfileScreen onBack={close} onDone={(m) => { setMe(m); close(); }} />
-      : sub === "blocked" ? <BlockedUsersScreen onBack={close} />
+      : sub === "safety" ? <SafetyHistoryScreen onBack={close} />
       : sub === "inquiry" ? <InquiryScreen onBack={close} />
-      : sub === "reports" ? <MyReportsScreen onBack={close} />
       : <AdminScreen onBack={close} />;
   }
 
@@ -90,24 +88,10 @@ export function SettingsScreen({ onBack, onOpenAnnouncements }: SettingsScreenPr
             <Divider />
 
             <SectionTitle>알림</SectionTitle>
-            {!me ? (
-              <ToggleSkeletonRows count={2} />
-            ) : (
-              <>
-                <ToggleRow
-                  label="댓글·답글 알림"
-                  checked={me.notificationSettings.comment}
-                  onChange={(v) => patchSettings({ notificationSettings: { comment: v } })}
-                />
-                <ToggleRow
-                  label="스터디 모집 알림"
-                  checked={me.notificationSettings.studyRecruit}
-                  onChange={(v) => patchSettings({ notificationSettings: { studyRecruit: v } })}
-                />
-                <PushToggleRow />
-              </>
-            )}
-
+            {/* 알림 스위치는 휴대폰 푸시 알림 하나뿐이다. 켜고 끄면 댓글·답글 / 스터디 모집 알림 설정도 같이 켜고 끈다 */}
+            <PushToggleRow
+              onChanged={(on) => patchSettings({ notificationSettings: { comment: on, studyRecruit: on } })}
+            />
             <TagAlertSection />
 
             <Divider />
@@ -122,25 +106,22 @@ export function SettingsScreen({ onBack, onOpenAnnouncements }: SettingsScreenPr
                 onChange={(v) => { applyTheme(v); patchSettings({ appSettings: { darkMode: v } }); }}
               />
             )}
-            <StaticRow label="언어" value="한국어" />
 
             <Divider />
 
             <SectionTitle>안전·지원</SectionTitle>
-            <LinkRow label="차단 내역" onClick={() => setSub("blocked")} />
-            <LinkRow label="신고 내역" onClick={() => setSub("reports")} />
+            <LinkRow label="차단·신고 내역" onClick={() => setSub("safety")} />
             <LinkRow label="건의사항" onClick={() => setSub("inquiry")} />
             {me?.isAdmin && <LinkRow label="관리자" onClick={() => setSub("admin")} />}
 
             <Divider beforeTitle={false} />
 
-            <LinkRow label="공지사항" onClick={onOpenAnnouncements} />
             <button type="button" onClick={logout} className="flex w-full appearance-none items-center border-0 bg-transparent py-[12px] px-0 text-left">
               <span className="text-[15px] leading-[18px] font-normal" style={{ color: "var(--a-color-text-primary)" }}>로그아웃</span>
             </button>
-            {/* Figma 2:464: 로그아웃 줄 바로 아래 붙는 13px 글자 */}
-            <button type="button" onClick={() => setWithdrawOpen(true)} className="flex w-full appearance-none items-center border-0 bg-transparent p-0 text-left">
-              <span className="text-[13px] leading-[16px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>회원 탈퇴</span>
+            {/* 로그아웃과 같은 글꼴·크기로, 잘못 누르지 않게 사이를 띄운다 */}
+            <button type="button" onClick={() => setWithdrawOpen(true)} className="mt-[8px] flex w-full appearance-none items-center border-0 bg-transparent py-[12px] px-0 text-left">
+              <span className="text-[15px] leading-[18px] font-normal" style={{ color: "var(--a-color-danger)" }}>회원 탈퇴</span>
             </button>
           </>
         )}
@@ -304,7 +285,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 }
 
 // Figma 2:426 + 2:427: 앞 줄에 바로 붙는 1px 선, 그 아래 12px 여백(다음이 섹션 제목일 때).
-// 마지막 묶음(공지사항·로그아웃, 2:456) 앞 선은 여백 없이 바로 줄이 이어진다.
+// 마지막 묶음(로그아웃·회원 탈퇴, 2:456) 앞 선은 여백 없이 바로 줄이 이어진다.
 function Divider({ beforeTitle = true }: { beforeTitle?: boolean }) {
   return <div className={`${beforeTitle ? "mb-[12px] " : ""}h-px w-full shrink-0`} style={{ background: "var(--a-color-border)" }} aria-hidden />;
 }
@@ -345,7 +326,9 @@ function ToggleRow({ label, checked, onChange }: { label: string; checked: boole
 }
 
 // 앱 밖(휴대폰 알림창) 푸시 알림. 기기마다 따로 켜야 해서 서버 설정이 아니라 이 기기의 구독 상태를 보여준다.
-function PushToggleRow() {
+// 예전의 "댓글·답글 알림"·"스터디 모집 알림" 스위치를 이 스위치 하나로 합쳤다:
+// 켜지거나 꺼지면 onChanged로 알려서 그 두 알림 설정(서버)도 같은 값으로 맞춘다.
+function PushToggleRow({ onChanged }: { onChanged: (on: boolean) => void }) {
   const [status, setStatus] = useState<PushStatus | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -358,6 +341,7 @@ function PushToggleRow() {
     try {
       const next = on ? await enablePush() : await disablePush();
       setStatus(next);
+      if (next === "on" || next === "off") onChanged(next === "on");
       if (on && next === "denied") {
         alertDialog("알림 권한이 꺼져 있어요", "휴대폰 설정 > 알림에서 Big Ding 알림을 허용한 뒤 다시 켜주세요.");
       } else if (on && next === "on") {
@@ -378,7 +362,7 @@ function PushToggleRow() {
       : "이 브라우저에서는 푸시 알림을 받을 수 없어요."
     : status === "denied"
       ? "알림 권한이 꺼져 있어요. 휴대폰 설정에서 Big Ding 알림을 허용해주세요."
-      : "앱을 닫아도 휴대폰 알림창으로 알려드려요. (이 기기에만 적용)";
+      : "댓글·답글, 스터디 모집 알림을 앱을 닫아도 휴대폰 알림창으로 알려드려요.";
 
   return (
     <div className="flex w-full flex-col gap-[4px] py-[12px]">

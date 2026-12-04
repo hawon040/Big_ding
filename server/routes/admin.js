@@ -28,6 +28,7 @@ const resolveReportWithSanction = async ({ reportId, sanctionType, reason, admin
   const report = await Report.findById(reportId);
   if (!report || report.reporter.toString() === targetUserId) return;
   report.status = "resolved";
+  if (!report.resolvedAt) report.resolvedAt = new Date();
   report.sanctionApplied = true;
   report.sanctionType = sanctionType;
   await report.save();

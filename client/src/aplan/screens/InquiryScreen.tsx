@@ -93,6 +93,16 @@ const SANCTION_LABEL: Record<string, string> = { warning: "경고", ban: "차단
 // 신고 내역: 내가 접수한 신고와 처리 결과
 export function MyReportsScreen({ onBack }: { onBack: () => void }) {
   useSwipeBack(onBack);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ScreenHeader title="신고 내역" onBack={onBack} />
+      <MyReportsList />
+    </div>
+  );
+}
+
+// 내 신고 목록 본문 (설정 > 차단·신고 내역 탭에서도 쓴다). 처리 완료된 신고는 7일 뒤 자동 삭제된다.
+export function MyReportsList() {
   const [items, setItems] = useState<ReportItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,12 +113,13 @@ export function MyReportsScreen({ onBack }: { onBack: () => void }) {
   useEffect(load, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ScreenHeader title="신고 내역" onBack={onBack} />
       <main className="flex min-h-0 w-full flex-1 flex-col gap-[14px] overflow-y-auto px-[20px] pb-[24px]">
         {error && <ErrorState message={error} onRetry={load} />}
         {!error && !items && <Skeleton className="h-[56px] w-full" />}
         {!error && items?.length === 0 && <EmptyState title="접수한 신고가 없어요" />}
+        {!error && items && items.length > 0 && (
+          <p className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-text-secondary)" }}>처리 완료된 신고는 7일 뒤 자동으로 삭제돼요.</p>
+        )}
         {!error && items?.map((r) => (
           <article key={r._id} className="flex w-full flex-col gap-[6px] border-0 border-b border-solid pb-[14px]" style={{ borderColor: "var(--a-color-border)" }}>
             <div className="flex items-center gap-[8px]">
@@ -122,6 +133,5 @@ export function MyReportsScreen({ onBack }: { onBack: () => void }) {
           </article>
         ))}
       </main>
-    </div>
   );
 }

@@ -8,7 +8,8 @@ const connectDB = require("./config/db");
 const initSocket = require("./socket/chatSocket");
 const app = require("./app");
 
-connectDB();
+// DB가 연결되면 처리 완료 후 7일 지난 신고를 주기적으로 지운다
+connectDB().then(() => require("./utils/reportCleanup").startReportCleanupTimer());
 
 const server = http.createServer(app);
 

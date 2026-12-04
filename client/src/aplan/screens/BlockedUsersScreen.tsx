@@ -10,6 +10,16 @@ import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 // 차단 내역: 내가 차단한 사용자 목록과 차단 해제
 export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
   useSwipeBack(onBack);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ScreenHeader title="차단 내역" onBack={onBack} />
+      <BlockedUsersList />
+    </div>
+  );
+}
+
+// 차단 목록 본문 (설정 > 차단·신고 내역 탭에서도 쓴다)
+export function BlockedUsersList() {
   const [items, setItems] = useState<BlockedUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -29,8 +39,6 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ScreenHeader title="차단 내역" onBack={onBack} />
       <main className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-[20px] pb-[24px]">
         {error && <ErrorState message={error} onRetry={load} />}
         {!error && !items && <Skeleton className="h-[48px] w-full" />}
@@ -54,6 +62,5 @@ export function BlockedUsersScreen({ onBack }: { onBack: () => void }) {
           </div>
         ))}
       </main>
-    </div>
   );
 }

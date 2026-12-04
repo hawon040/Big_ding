@@ -10,6 +10,7 @@ const Comment = require("../models/Comment");
 const Feed = require("../models/Feed");
 const { withLegacyComments } = require("../utils/comments");
 const v = require("../utils/validate");
+const { maybeCleanupResolvedReports, notExpiredFilter } = require("../utils/reportCleanup");
 
 const TARGET_MODELS = { post: Post, comment: Comment, user: User, feed: Feed };
 
@@ -48,7 +49,8 @@ router.post("/", auth, async (req, res) => {
 // GET /api/reports/mine - 내 신고 내역
 router.get("/mine", auth, async (req, res) => {
   try {
-    const reports = await Report.find({ reporter: req.user.id }).sort({ createdAt: -1 });
+    maybeCleanupResolvedReports();
+    const reports = await Report.find({ reporter: req.user.id, ...notExpiredFilter() }).sort({ createdAt: -1 });
     res.json(reports);
   } catch (err) {
     res.status(500).json({ message: "서버 오류" });
@@ -58,7 +60,8 @@ router.get("/mine", auth, async (req, res) => {
 // GET /api/reports - 전체 신고 목록 (관리자 전용). 미처리 건이 위로 오도록 정렬한다.
 router.get("/", auth, isAdmin, async (req, res) => {
   try {
-    const reports = await Report.find()
+    maybeCleanupResolvedReports();
+    const reports = await Report.find(notExpiredFilter())
       .populate("reporter", "nickname studentId")
       .sort({ status: 1, createdAt: -1 });
     res.json(reports);
@@ -117,6 +120,9 @@ router.patch("/:id", auth, isAdmin, async (req, res) => {
     if (!report) return res.status(404).json({ message: "신고를 찾을 수 없습니다." });
     const wasPending = report.status === "pending";
     report.status = status;
+    // 처리 완료 시각부터 7일 뒤 자동 삭제된다 (utils/reportCleanup.js). 미처리로 되돌리면 지운다.
+    if (status === "resolved" && (wasPending || !report.resolvedAt)) report.resolvedAt = new Date();
+    if (status === "pending") report.resolvedAt = undefined;
     await report.save();
 
     // 이미 제재 처리로 자동 해결된 신고가 아닐 때만, 이 처리 자체에 대한 결과를 신고자에게 알린다.
