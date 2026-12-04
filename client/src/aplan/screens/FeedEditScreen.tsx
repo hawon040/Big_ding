@@ -15,7 +15,7 @@ interface FeedEditScreenProps {
   onSaved: (updated: FeedItem) => void;
 }
 
-// 피드 수정: 글(#태그 포함)과 사진을 고친다. 사진은 1~10장이어야 하고,
+// 피드 수정: 글(#태그 포함)과 사진을 고친다. 사진(0~10장)과 글 중 하나는 있어야 하고,
 // 남긴 기존 사진 뒤에 새로 추가한 사진이 붙는다(서버 PUT /api/feeds/:id 규칙과 같음).
 export function FeedEditScreen({ feed, onBack, onSaved }: FeedEditScreenProps) {
   useSwipeBack(onBack);
@@ -26,6 +26,7 @@ export function FeedEditScreen({ feed, onBack, onSaved }: FeedEditScreenProps) {
   const addedPreviews = useMemo(() => added.map((f) => URL.createObjectURL(f)), [added]);
   useEffect(() => () => addedPreviews.forEach((u) => URL.revokeObjectURL(u)), [addedPreviews]);
   const total = kept.length + added.length;
+  const empty = total === 0 && !content.trim();
   const imagesChanged = added.length > 0 || kept.length !== feed.images.length || kept.some((u, i) => u !== feed.images[i]);
 
   const addImages = (files: FileList | null) => {
@@ -39,7 +40,7 @@ export function FeedEditScreen({ feed, onBack, onSaved }: FeedEditScreenProps) {
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting || total === 0) return;
+    if (submitting || empty) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -62,7 +63,7 @@ export function FeedEditScreen({ feed, onBack, onSaved }: FeedEditScreenProps) {
       <main className="flex min-h-0 w-full flex-1 flex-col items-start gap-[16px] overflow-y-auto px-[20px] py-[4px] pb-[24px]">
         <section className="flex w-full flex-col gap-[8px]">
           <span className="text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-text-secondary)" }}>
-            사진 (1~{MAX_IMAGES}장 필수) · {total}/{MAX_IMAGES}
+            사진 (선택, 최대 {MAX_IMAGES}장) · {total}/{MAX_IMAGES}
           </span>
           <div className="flex w-full flex-wrap gap-[8px]">
             {[...kept.map((src) => ({ src, remove: () => setKept((prev) => prev.filter((u) => u !== src)) })),
@@ -112,7 +113,7 @@ export function FeedEditScreen({ feed, onBack, onSaved }: FeedEditScreenProps) {
       </main>
 
       <div className="shrink-0 px-[20px] pt-[8px] pb-[20px]">
-        <PrimaryButton disabled={total === 0} loading={submitting} onClick={submit}>{total === 0 ? "사진을 선택해주세요" : "저장"}</PrimaryButton>
+        <PrimaryButton disabled={empty} loading={submitting} onClick={submit}>{empty ? "사진이나 글을 넣어주세요" : "저장"}</PrimaryButton>
       </div>
     </div>
   );

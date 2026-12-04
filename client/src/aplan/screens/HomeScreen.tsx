@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, ChevronLeft, Plus, Send } from "lucide-react";
 import { feedPostApi, storyApi, tagAlertApi } from "@/api/aplan";
 import type { FeedItem, StoryTrayItem } from "@/types/aplan";
@@ -18,6 +18,8 @@ import "@/styles/aplan-tokens.css";
 const StoryAdd = lazy(() => import("@/aplan/components/StoryAdd").then((m) => ({ default: m.StoryAdd })));
 
 interface HomeScreenProps {
+  /** false면 위에 다른 화면(피드 상세 등)이 덮여 있어 숨겨진 상태. 다시 true가 되면 열어봤던 피드만 새로고침한다 */
+  active?: boolean;
   unreadMessages: number;
   unreadNotifications: number;
   onOpenFeed: (id: string) => void;
@@ -27,9 +29,9 @@ interface HomeScreenProps {
   onOpenNotifications: () => void;
 }
 
-// A-04 홈 (Figma 2:174). 주제 칩 + 피드(사진 필수 게시물, 최신순). 커뮤니티 글과는 별개 데이터(/api/feeds)다.
+// A-04 홈 (Figma 2:174). 주제 칩 + 피드(팔로잉·팔로워의 사진/글 게시물, 최신순). 커뮤니티 글과는 별개 데이터(/api/feeds)다.
 // 상태바는 제외, 하단 탭바는 MainShell이 그린다.
-export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, onOpenUser, onWriteFeed, onOpenMessages, onOpenNotifications }: HomeScreenProps) {
+export function HomeScreen({ active = true, unreadMessages, unreadNotifications, onOpenFeed, onOpenUser, onWriteFeed, onOpenMessages, onOpenNotifications }: HomeScreenProps) {
   // 보고 있는 #태그(null이면 전체)와 알림을 받는 태그 목록
   const [tag, setTag] = useState<string | null>(null);
   const [alertTags, setAlertTags] = useState<string[]>([]);
@@ -59,8 +61,30 @@ export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, on
   const feed = useInfiniteList((cursor) => feedPostApi.list(tag, cursor), [tag]);
   const { toggleLike, patch } = useFeedActions(feed.setItems);
 
-  // 사진을 눌러 연 전체화면 스토리형 뷰어: 몇 번째 피드의 몇 번째 사진인지
-  const [photoViewer, setPhotoViewer] = useState<{ feedIndex: number; imageIndex: number } | null>(null);
+  // 홈은 상세 화면이 열려도 언마운트되지 않고(MainShell) 스크롤 위치를 유지한다.
+  // 대신 돌아왔을 때 열어봤던 피드의 좋아요·댓글 수를 다시 받아오고, 삭제됐거나 볼 수 없게 됐으면 목록에서 뺀다.
+  const openedFeedId = useRef<string | null>(null);
+  const openFeed = (id: string) => {
+    openedFeedId.current = id;
+    onOpenFeed(id);
+  };
+  useEffect(() => {
+    const id = openedFeedId.current;
+    if (!active || !id) return;
+    openedFeedId.current = null;
+    feedPostApi
+      .get(id)
+      .then((fresh) => patch(id, fresh))
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (status === 403 || status === 404) feed.setItems((prev) => prev.filter((f) => f.id !== id));
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  // 사진을 눌러 연 전체화면 뷰어: 어떤 피드의 몇 번째 사진인지 (그 피드의 사진만 넘겨 본다)
+  const [photoViewer, setPhotoViewer] = useState<{ feedId: string; imageIndex: number } | null>(null);
+  const viewerFeed = photoViewer ? feed.items.find((f) => f.id === photoViewer.feedId) : undefined;
 
   // 내 피드 ⋯ 메뉴: 수정(글만) / 삭제
   const [editing, setEditing] = useState<FeedItem | null>(null);
@@ -130,20 +154,20 @@ export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, on
         {feed.status === "loading" && <PostListSkeleton />}
         {feed.status === "error" && <ErrorState message={feed.error ?? undefined} onRetry={feed.reload} />}
         {feed.status === "ready" && feed.items.length === 0 && (
-          <EmptyState title={tag ? `#${tag} 피드가 아직 없어요` : "아직 올라온 피드가 없어요"} description="사진과 함께 첫 피드를 올려보세요" action={{ label: "피드 올리기", onClick: onWriteFeed }} />
+          <EmptyState title={tag ? `#${tag} 피드가 아직 없어요` : "아직 올라온 피드가 없어요"} description="팔로우한 사람과 나를 팔로우한 사람의 피드가 여기에 보여요" action={{ label: "피드 올리기", onClick: onWriteFeed }} />
         )}
         {feed.status === "ready" &&
-          feed.items.map((item, feedIndex) => (
+          feed.items.map((item) => (
             <FeedCard
               key={item.id}
               feed={item}
-              onOpen={onOpenFeed}
+              onOpen={openFeed}
               onOpenUser={onOpenUser}
               onTagClick={setTag}
               onToggleLike={toggleLike}
               onEdit={setEditing}
               onDelete={removeFeed}
-              onImageClick={(imageIndex) => setPhotoViewer({ feedIndex, imageIndex })}
+              onImageClick={(imageIndex) => setPhotoViewer({ feedId: item.id, imageIndex })}
             />
           ))}
         {feed.loadingMore && <PostCardSkeleton />}
@@ -159,15 +183,15 @@ export function HomeScreen({ unreadMessages, unreadNotifications, onOpenFeed, on
           }}
         />
       )}
-      {photoViewer && (
+      {photoViewer && viewerFeed && (
         <FeedStoryViewer
-          feeds={feed.items}
-          startFeedIndex={photoViewer.feedIndex}
+          feeds={[viewerFeed]}
+          startFeedIndex={0}
           startImageIndex={photoViewer.imageIndex}
           onClose={() => setPhotoViewer(null)}
           onToggleLike={toggleLike}
           onOpenUser={onOpenUser}
-          onOpenComments={(id) => { setPhotoViewer(null); onOpenFeed(id); }}
+          onOpenComments={(id) => { setPhotoViewer(null); openFeed(id); }}
         />
       )}
       {editing && (

@@ -366,7 +366,7 @@ function WriteForm({
           </section>
         )}
 
-        {/* 모집 인원 (스터디·공모전만) */}
+        {/* 모집 인원 (스터디·공모전·공강모임) */}
         {showRecruit && (
           <section className="flex w-full items-center gap-[10px]">
             <span className="min-w-px flex-1 text-[13px] leading-[16px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>모집 인원</span>

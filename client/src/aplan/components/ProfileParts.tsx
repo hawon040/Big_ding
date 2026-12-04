@@ -112,7 +112,14 @@ export function FeedGrid({ list, emptyTitle, onOpen }: { list: ListState<FeedIte
             className="relative aspect-square w-full overflow-hidden border-0 p-0"
             style={{ background: "var(--a-color-surface-muted)" }}
           >
-            <img src={resolveAssetUrl(f.images[0])} alt="" loading="lazy" className="block size-full object-cover" />
+            {f.images.length > 0 ? (
+              <img src={resolveAssetUrl(f.images[0])} alt="" loading="lazy" className="block size-full object-cover" />
+            ) : (
+              // 글만 있는 피드: 본문 앞부분을 칸 안에 보여준다
+              <span className="line-clamp-5 block size-full overflow-hidden p-[8px] text-left text-[12px] leading-[16px] break-words whitespace-pre-wrap" style={{ color: "var(--a-color-text-primary)" }}>
+                {f.content}
+              </span>
+            )}
             {f.images.length > 1 && (
               <Copy size={16} strokeWidth={2} className="absolute top-[6px] right-[6px]" style={{ color: "#fff", filter: "drop-shadow(0 0 2px rgba(0,0,0,.5))" }} aria-hidden />
             )}

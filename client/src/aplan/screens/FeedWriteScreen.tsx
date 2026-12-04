@@ -14,7 +14,7 @@ interface FeedWriteScreenProps {
   onDone: () => void;
 }
 
-// 피드 올리기: 사진 1~10장이 반드시 있어야 올릴 수 있다. 글(최대 1000자)은 선택이고, 본문의 #단어는 태그로 저장된다.
+// 피드 올리기: 사진(0~10장)과 글(최대 1000자) 중 하나만 있어도 올릴 수 있다. 본문의 #단어는 태그로 저장된다.
 // 커뮤니티 글쓰기(WriteScreen)와 달리 게시판·제목이 없고, 저장도 별도 컬렉션(feeds)에 된다.
 export function FeedWriteScreen({ onBack, onDone }: FeedWriteScreenProps) {
   useSwipeBack(onBack);
@@ -41,8 +41,11 @@ export function FeedWriteScreen({ onBack, onDone }: FeedWriteScreenProps) {
     [content],
   );
 
+  // 사진이나 글 중 하나는 있어야 올릴 수 있다
+  const empty = images.length === 0 && !content.trim();
+
   const submit = async () => {
-    if (images.length === 0 || submitting) return;
+    if (empty || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -66,7 +69,7 @@ export function FeedWriteScreen({ onBack, onDone }: FeedWriteScreenProps) {
       <main className="flex min-h-0 w-full flex-1 flex-col items-start gap-[16px] overflow-y-auto px-[20px] py-[4px] pb-[24px]">
         <section className="flex w-full flex-col gap-[8px]">
           <span className="text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-text-secondary)" }}>
-            사진 (1~{MAX_IMAGES}장 필수) · {images.length}/{MAX_IMAGES}
+            사진 (선택, 최대 {MAX_IMAGES}장) · {images.length}/{MAX_IMAGES}
           </span>
           <div className="flex w-full flex-wrap gap-[8px]">
             {previews.map((src, i) => (
@@ -104,7 +107,7 @@ export function FeedWriteScreen({ onBack, onDone }: FeedWriteScreenProps) {
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder="사진에 대한 이야기를 적어보세요 (선택) — #태그를 붙이면 태그가 돼요"
+          placeholder="무슨 이야기를 나누고 싶나요? — #태그를 붙이면 태그가 돼요"
           rows={5}
           maxLength={CONTENT_MAX}
           aria-label="내용"
@@ -122,8 +125,8 @@ export function FeedWriteScreen({ onBack, onDone }: FeedWriteScreenProps) {
       </main>
 
       <div className="shrink-0 px-[20px] pt-[8px] pb-[20px]">
-        <PrimaryButton disabled={images.length === 0 || tags.length > MAX_TAGS} loading={submitting} onClick={submit}>
-          {images.length === 0 ? "사진을 선택해주세요" : "올리기"}
+        <PrimaryButton disabled={empty || tags.length > MAX_TAGS} loading={submitting} onClick={submit}>
+          {empty ? "사진이나 글을 넣어주세요" : "올리기"}
         </PrimaryButton>
       </div>
     </div>

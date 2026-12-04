@@ -71,7 +71,7 @@ const postSchema = new mongoose.Schema({
   // 홈 인기순 정렬용 (utils/popularity.js)
   popularityScore: { type: Number, default: 0 },
 
-  // 스터디·공모전 모집 정보 (RECRUIT_BOARDS에서만 사용)
+  // 스터디·공모전·공강모임 모집 정보 (RECRUIT_BOARDS에서만 사용)
   recruit: {
     type: new mongoose.Schema({
       status: { type: String, enum: ["open", "closed"], default: "open" },

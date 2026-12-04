@@ -18,6 +18,18 @@ describe("POST /api/posts", () => {
     expect((await User.findById(id)).postCount).toBe(1);
   });
 
+  test("공강모임 게시판도 모집 인원을 정하고 참여·참여 취소할 수 있다", async () => {
+    const author = await createUser();
+    const other = await createUser();
+    const post = await createPost(author.token, { board: "meeting", recruit: JSON.stringify({ capacity: 2 }) });
+    expect(post.recruit).toEqual({ status: "open", capacity: 2, current: 1 });
+    const joined = await api(other.token).post(`/api/posts/${post._id}/recruit/join`);
+    expect(joined.status).toBe(200);
+    expect((await Post.findById(post._id)).recruit).toMatchObject({ status: "closed", current: 2 }); // 정원이 차면 자동 마감
+    expect((await api(other.token).delete(`/api/posts/${post._id}/recruit/join`)).status).toBe(200);
+    expect((await Post.findById(post._id)).recruit).toMatchObject({ status: "open", current: 1 });
+  });
+
   test("인증 없으면 401", async () => {
     const res = await api().post("/api/posts").send({ board: "free", title: "t", content: "c" });
     expect(res.status).toBe(401);

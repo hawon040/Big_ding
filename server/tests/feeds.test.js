@@ -10,6 +10,9 @@ jest.mock("../config/cloudinary", () => ({
 
 setupDb();
 
+// 피드는 팔로우 관계인 사람끼리만 보인다: follower가 target을 팔로우
+const follow = (follower, target) => api(follower.token).post(`/api/users/${target.id}/follow`);
+
 // 알림은 응답과 별개로 비동기 생성되므로, 고정 시간 대신 기대 개수가 될 때까지 기다린다.
 const waitForNotifications = async (filter, count) => {
   for (let i = 0; i < 50; i += 1) {
@@ -27,10 +30,16 @@ const postFeed = (token, { images = 1, content } = {}) => {
 };
 
 describe("피드 작성", () => {
-  test("사진 없이는 400, 사진이 있으면 feeds 컬렉션에만 저장된다 (posts는 그대로)", async () => {
+  test("사진도 글도 없으면 400, 사진만·글만은 올라가고 feeds 컬렉션에만 저장된다 (posts는 그대로)", async () => {
     const me = await createUser();
-    const none = await api(me.token).post("/api/feeds").field("content", "글만");
-    expect(none.status).toBe(400);
+    expect((await api(me.token).post("/api/feeds").field("content", "   ")).status).toBe(400);
+    const textOnly = await api(me.token).post("/api/feeds").field("content", "글만");
+    expect(textOnly.status).toBe(201);
+    expect(textOnly.body.images).toEqual([]);
+    const photoOnly = await postFeed(me.token, { images: 1 });
+    expect(photoOnly.status).toBe(201);
+    expect(photoOnly.body.content).toBe("");
+    await Feed.deleteMany({});
 
     const ok = await postFeed(me.token, { images: 2, content: "오늘의 사진 #Python #파이썬 #python" });
     expect(ok.status).toBe(201);
@@ -54,13 +63,14 @@ describe("피드 알림", () => {
   test("좋아요(중복 제외)·댓글은 작성자에게 feed 알림, 본인에게는 없음", async () => {
     const a = await createUser();
     const b = await createUser();
+    await follow(b, a);
     const feed = (await postFeed(a.token)).body;
     await api(b.token).post(`/api/feeds/${feed.id}/like`);
     await api(b.token).post(`/api/feeds/${feed.id}/like`);
     await api(b.token).post(`/api/feeds/${feed.id}/comments`).send({ content: "좋아요" });
     await api(a.token).post(`/api/feeds/${feed.id}/comments`).send({ content: "감사" });
-    await waitForNotifications({}, 2);
-    const notes = await Notification.find({}).sort({ createdAt: 1 });
+    await waitForNotifications({ feed: { $exists: true } }, 2);
+    const notes = await Notification.find({ feed: { $exists: true } }).sort({ createdAt: 1 });
     expect(notes.map((n) => [n.type, String(n.recipient), String(n.feed)])).toEqual([
       ["like", a.id, feed.id],
       ["comment", a.id, feed.id],
@@ -82,11 +92,16 @@ describe("태그 알림", () => {
     expect((await api(me.token).post("/api/feeds/tag-alerts").send({ tag: "extra" })).status).toBe(400);
   });
 
-  test("구독한 태그의 새 피드는 구독자에게만 1개씩 알림 (작성자·차단 관계 제외)", async () => {
+  test("구독한 태그의 새 피드는 팔로우 관계인 구독자에게만 1개씩 알림 (작성자·차단 관계·관계없는 사람 제외)", async () => {
     const author = await createUser();
     const fan = await createUser();
     const blocker = await createUser();
     const other = await createUser();
+    const stranger = await createUser();
+    await follow(fan, author);
+    await follow(blocker, author);
+    await follow(other, author);
+    await api(stranger.token).post("/api/feeds/tag-alerts").send({ tag: "python" }); // 팔로우 관계 아님 → 제외
     await api(author.token).post("/api/feeds/tag-alerts").send({ tag: "python" }); // 본인 제외
     await api(fan.token).post("/api/feeds/tag-alerts").send({ tag: "sql" });
     await api(fan.token).post("/api/feeds/tag-alerts").send({ tag: "python" });
@@ -107,9 +122,34 @@ describe("태그 알림", () => {
 });
 
 describe("피드 목록·상호작용", () => {
+  test("팔로잉·팔로워의 피드만 보이고, 관계없는 사람의 피드는 목록·상세·프로필에서 모두 안 보인다", async () => {
+    const me = await createUser();
+    const followee = await createUser();
+    const fan = await createUser();
+    const stranger = await createUser();
+    await follow(me, followee);
+    await follow(fan, me);
+    await postFeed(me.token, { content: "내 피드" });
+    await postFeed(followee.token, { content: "팔로잉" });
+    await postFeed(fan.token, { content: "팔로워" });
+    const hidden = (await postFeed(stranger.token, { content: "모르는 사람" })).body;
+
+    const list = await api(me.token).get("/api/feeds");
+    expect(list.body.items.map((f) => f.content).sort()).toEqual(["내 피드", "팔로워", "팔로잉"].sort());
+    expect((await api(me.token).get(`/api/feeds/${hidden.id}`)).status).toBe(403);
+    expect((await api(me.token).post(`/api/feeds/${hidden.id}/like`)).status).toBe(403);
+    expect((await api(me.token).get(`/api/users/${stranger.id}/feeds`)).body.items).toHaveLength(0);
+    expect((await api(me.token).get(`/api/users/${followee.id}/feeds`)).body.items).toHaveLength(1);
+
+    // 언팔로우하면 다시 안 보인다
+    await api(me.token).delete(`/api/users/${followee.id}/follow`);
+    expect((await api(me.token).get("/api/feeds")).body.items.map((f) => f.content).sort()).toEqual(["내 피드", "팔로워"].sort());
+  });
+
   test("최신순 목록, 태그 필터, 차단한 사람의 피드는 숨김", async () => {
     const a = await createUser();
     const b = await createUser();
+    await follow(a, b);
     await postFeed(a.token, { content: "첫째 #python" });
     await postFeed(b.token, { content: "둘째 #sql" });
 
@@ -125,6 +165,7 @@ describe("피드 목록·상호작용", () => {
   test("좋아요는 중복해도 1회만, 취소하면 줄어든다", async () => {
     const a = await createUser();
     const b = await createUser();
+    await follow(a, b);
     const feed = (await postFeed(a.token)).body;
     await api(b.token).post(`/api/feeds/${feed.id}/like`);
     const again = await api(b.token).post(`/api/feeds/${feed.id}/like`);
@@ -136,6 +177,7 @@ describe("피드 목록·상호작용", () => {
   test("댓글 작성·카운트·삭제 권한", async () => {
     const a = await createUser();
     const b = await createUser();
+    await follow(b, a);
     const feed = (await postFeed(a.token)).body;
     const c = await api(b.token).post(`/api/feeds/${feed.id}/comments`).send({ content: "멋져요" });
     expect(c.status).toBe(201);
@@ -174,7 +216,8 @@ describe("피드 수정 (사진 포함)", () => {
     expect(res.body.content).toBe("바꾼 글");
     expect(res.body.images).toEqual([original, "https://img.test/feeds/10.jpg"]);
 
-    const empty = await api(me.token).put(`/api/feeds/${feed.id}`).field("content", "x").field("keepImages", "[]");
+    // 글이 있으면 사진을 다 빼도 되고, 글까지 비우면 400
+    const empty = await api(me.token).put(`/api/feeds/${feed.id}`).field("content", "").field("keepImages", "[]");
     expect(empty.status).toBe(400);
 
     // JSON으로 글만 보내면 사진은 그대로

@@ -349,6 +349,8 @@ router.get("/:id", auth, async (req, res) => {
       isFollowing: isFollowedByMe,
       // 비공개 계정의 글/북마크는 "맞팔로우"(서로 팔로우)일 때만 공개한다.
       isMutualFollow: isFollowedByMe && followsMeBack,
+      // 나를 팔로우하는지 (피드는 팔로잉·팔로워 관계일 때만 보인다)
+      followsMe: followsMeBack,
       isFriend: user.friends.some((id) => String(id) === String(req.user.id)),
     });
   } catch (err) {

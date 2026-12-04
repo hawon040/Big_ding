@@ -1,12 +1,12 @@
 const mongoose = require("mongoose");
 
-// 홈 피드 게시물. 커뮤니티 글(Post)과는 별개의 컬렉션(feeds)에 저장한다 — 사진이 반드시 1장 이상 있고,
+// 홈 피드 게시물. 커뮤니티 글(Post)과는 별개의 컬렉션(feeds)에 저장한다 — 사진(0~10장)과 글 중 하나는 반드시 있고,
 // 게시판·제목·투표·모집 같은 글 전용 필드는 없다. 좋아요는 likes 배열 + likeCount, 댓글은 FeedComment 컬렉션.
 const feedSchema = new mongoose.Schema({
   author: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   images: {
     type: [String],
-    validate: { validator: (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10, message: "사진은 1~10장이어야 합니다." },
+    validate: { validator: (v) => Array.isArray(v) && v.length <= 10, message: "사진은 최대 10장까지 올릴 수 있습니다." },
   },
   content: { type: String, default: "", maxlength: 1000 },
   // 본문의 #해시태그에서 서버가 뽑아 저장한다(소문자, 중복 제거). 태그 알림·태그별 목록에 쓴다.

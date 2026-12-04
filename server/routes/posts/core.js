@@ -27,7 +27,7 @@ const CONTENT_MAX = 20000;
 const parseRecruit = (raw, board) => {
   const recruit = v.parseJsonField(raw, "모집 정보");
   if (recruit === undefined) return undefined;
-  if (!RECRUIT_BOARDS.includes(board)) v.fail("모집 정보는 스터디·공모전 게시판에서만 쓸 수 있습니다.");
+  if (!RECRUIT_BOARDS.includes(board)) v.fail("모집 정보는 스터디·공모전·공강모임 게시판에서만 쓸 수 있습니다.");
   const capacity = Number(recruit?.capacity);
   if (!Number.isInteger(capacity) || capacity < 2 || capacity > 100) v.fail("모집 인원은 2~100명 사이로 입력해주세요.");
   return { status: "open", capacity, current: 1 };

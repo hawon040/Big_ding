@@ -123,7 +123,7 @@ export function FeedCard({ feed, onToggleLike, onOpen, onOpenUser, onTagClick, e
         {hasMenu && <IconButton icon={MoreVertical} label="더보기" onClick={() => setSheet("menu")} />}
       </div>
 
-      <ImageCarousel images={feed.images} onImageClick={onImageClick ?? setViewerIndex} />
+      {feed.images.length > 0 && <ImageCarousel images={feed.images} onImageClick={onImageClick ?? setViewerIndex} />}
 
       <div className="flex w-full items-center gap-[14px]">
         {/* 하트는 좋아요 토글, 숫자는 좋아요 누른 사람 목록 (onOpenLikers가 있을 때) */}

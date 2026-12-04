@@ -11,7 +11,7 @@ const { uploadImage } = require("../config/cloudinary");
 const { filterProfanity } = require("../middleware/profanityFilter");
 const { MAX_POST_TAGS } = require("../constants/topics");
 const { normalizeTag, normalizeTags } = require("../utils/tags");
-const { getViewerContext, isBlockedBetween, sameId, includesId } = require("../utils/access");
+const { getViewerContext, isBlockedBetween, sameId, includesId, isFeedConnected, feedAuthorIds } = require("../utils/access");
 const { parseLimit, decodeCursor, pageBy } = require("../utils/pagination");
 const { AUTHOR_FIELDS, toAuthor, toFeed } = require("../utils/serializers");
 const { notifySafely, notifyFeedTags } = require("../utils/notify");
@@ -38,28 +38,35 @@ const toComment = (c, meId) => ({
 
 const isAdmin = async (userId) => !!(await User.findById(userId).select("isAdmin").lean())?.isAdmin;
 
-// 보이는 피드인지: 삭제·숨김·차단 관계 제외 (작성자 본인은 숨김 상태여도 볼 수 있다)
+// 보이는 피드인지: 삭제·숨김·차단 관계 제외 (작성자 본인은 숨김 상태여도 볼 수 있다).
+// 다른 사람 피드는 팔로우 관계(내가 팔로우하거나 나를 팔로우)일 때만 볼 수 있다. 관리자는 신고 처리를 위해 예외.
 const findVisible = async (id, meId) => {
   if (!v.isId(id)) throw new v.HttpError(404, "게시물을 찾을 수 없습니다.");
   const feed = await Feed.findById(id).populate("author", AUTHOR_FIELDS);
   const mine = feed && sameId(feed.author?._id, meId);
   if (!feed || feed.isDeleted || (feed.isBlocked && !mine)) throw new v.HttpError(404, "게시물을 찾을 수 없습니다.");
-  if (!mine && (await isBlockedBetween(meId, feed.author._id))) throw new v.HttpError(403, "권한이 없습니다.");
+  if (!mine) {
+    if (await isBlockedBetween(meId, feed.author._id)) throw new v.HttpError(403, "권한이 없습니다.");
+    if (!isFeedConnected(await getViewerContext(meId), feed.author._id) && !(await isAdmin(meId))) {
+      throw new v.HttpError(403, "팔로우 관계인 사람의 피드만 볼 수 있어요.");
+    }
+  }
   return feed;
 };
 
-// GET /api/feeds?tag=<태그>&cursor=&limit= — 최신순 (tag를 주면 그 #태그가 달린 피드만)
+// GET /api/feeds?tag=<태그>&cursor=&limit= — 최신순 (tag를 주면 그 #태그가 달린 피드만).
+// 내 피드와 나와 팔로우 관계인 사람(팔로잉·팔로워)의 피드만 보인다.
 router.get("/", auth, async (req, res) => {
   try {
     const tag = req.query.tag ? normalizeTag(req.query.tag) : null;
     const limit = parseLimit(req.query.limit);
     const cursor = decodeCursor(req.query.cursor);
-    const { excluded } = await getViewerContext(req.user.id);
+    const ctx = await getViewerContext(req.user.id);
 
     const filter = {
       isBlocked: { $ne: true },
       isDeleted: { $ne: true },
-      ...(excluded.length ? { author: { $nin: excluded } } : {}),
+      author: { $in: feedAuthorIds(ctx) },
       ...(tag ? { tags: tag } : {}),
     };
     const { docs, nextCursor } = await pageBy({
@@ -75,18 +82,18 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-// POST /api/feeds — multipart/form-data: images(1~10장, 필수), content(선택, #해시태그는 태그로 저장)
+// POST /api/feeds — multipart/form-data: images(0~10장), content(#해시태그는 태그로 저장). 사진과 글 중 하나는 있어야 한다.
 router.post("/", auth, upload.array("images", MAX_IMAGES), async (req, res) => {
   try {
-    if (!req.files?.length) v.fail("사진을 1장 이상 올려주세요.");
     const raw = typeof req.body.content === "string" ? req.body.content.trim() : "";
+    if (!req.files?.length && !raw) v.fail("사진이나 글 중 하나는 넣어주세요.");
     if (raw.length > CONTENT_MAX) v.fail(`내용은 ${CONTENT_MAX}자 이하로 입력해주세요.`);
     const content = filterProfanity(raw);
     const tags = extractTags(content);
     if (tags.length > MAX_POST_TAGS) v.fail(`태그는 최대 ${MAX_POST_TAGS}개까지 달 수 있습니다.`);
     if (tags.some((t) => t.length > TAG_MAX_LEN)) v.fail(`태그는 ${TAG_MAX_LEN}자 이하로 입력해주세요.`);
 
-    const images = (await Promise.all(req.files.map((file) => uploadImage(file.buffer, "feeds")))).map((r) => r.secure_url);
+    const images = (await Promise.all((req.files || []).map((file) => uploadImage(file.buffer, "feeds")))).map((r) => r.secure_url);
     const feed = await Feed.create({ author: req.user.id, images, content, tags });
     notifyFeedTags(feed).catch((err) => console.error("태그 알림 실패:", err.message));
     await feed.populate("author", AUTHOR_FIELDS);
@@ -175,11 +182,12 @@ router.put("/:id", auth, upload.array("images", MAX_IMAGES), async (req, res) =>
       // 이 피드에 원래 있던 사진만 남길 수 있다(다른 URL을 끼워 넣지 못하게)
       const keep = keepRaw.filter((url) => typeof url === "string" && feed.images.includes(url));
       const files = req.files || [];
-      if (keep.length + files.length === 0) v.fail("사진을 1장 이상 올려주세요.");
+      if (keep.length + files.length === 0 && !content) v.fail("사진이나 글 중 하나는 넣어주세요.");
       if (keep.length + files.length > MAX_IMAGES) v.fail(`사진은 최대 ${MAX_IMAGES}장까지 올릴 수 있습니다.`);
       const added = (await Promise.all(files.map((file) => uploadImage(file.buffer, "feeds")))).map((r) => r.secure_url);
       feed.images = [...keep, ...added];
     }
+    if (!content && !feed.images.length) v.fail("사진이나 글 중 하나는 넣어주세요.");
     feed.content = content;
     feed.tags = tags;
     await feed.save();

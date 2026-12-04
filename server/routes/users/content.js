@@ -6,7 +6,7 @@ const User = require("../../models/User");
 const Comment = require("../../models/Comment");
 const Feed = require("../../models/Feed");
 const auth = require("../../middleware/authMiddleware");
-const { getViewerContext, visiblePostsFilter, includesId, sameId } = require("../../utils/access");
+const { getViewerContext, visiblePostsFilter, includesId, sameId, isFeedConnected } = require("../../utils/access");
 const { parseLimit, decodeCursor, pageBy } = require("../../utils/pagination");
 const { AUTHOR_FIELDS, cardProjection, toPostCard, toFeed } = require("../../utils/serializers");
 const v = require("../../utils/validate");
@@ -44,11 +44,13 @@ router.get("/:id/posts", auth, async (req, res) => {
   }
 });
 
-// GET /api/users/:id/feeds — 올린 피드(사진 게시물, 최신순). 비공개·차단 규칙은 글 탭과 같다.
+// GET /api/users/:id/feeds — 올린 피드(최신순). 비공개·차단 규칙은 글 탭과 같고,
+// 다른 사람의 피드는 나와 팔로우 관계(팔로잉·팔로워)일 때만 보인다 (아니면 빈 목록).
 router.get("/:id/feeds", auth, async (req, res) => {
   try {
     const ctx = await getViewerContext(req.user.id);
     const { target } = await loadTarget(req.params.id, ctx);
+    if (!isFeedConnected(ctx, target._id)) return res.json({ items: [], nextCursor: null, restricted: true });
     const { docs, nextCursor } = await pageBy({
       model: Feed,
       filter: { author: target._id, isDeleted: { $ne: true }, isBlocked: { $ne: true } },

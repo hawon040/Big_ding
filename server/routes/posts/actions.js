@@ -211,7 +211,7 @@ router.patch("/:id/recruit", auth, async (req, res) => {
   try {
     const post = await loadPost(req.params.id, req.user.id);
     if (!sameId(post.author, req.user.id)) return res.status(403).json({ message: "권한이 없습니다." });
-    if (!RECRUIT_BOARDS.includes(post.board)) v.fail("모집 정보는 스터디·공모전 게시판에서만 쓸 수 있습니다.");
+    if (!RECRUIT_BOARDS.includes(post.board)) v.fail("모집 정보는 스터디·공모전·공강모임 게시판에서만 쓸 수 있습니다.");
 
     const next = { status: "open", capacity: 2, current: 1, ...(post.recruit?.toObject?.() || post.recruit || {}) };
     const { status, capacity, current } = req.body;

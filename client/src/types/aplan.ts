@@ -122,6 +122,8 @@ export interface UserProfile {
   followingCount: number;
   isFollowing: boolean;
   isMutualFollow: boolean;
+  /** 이 사람이 나를 팔로우하는지 (피드는 팔로잉·팔로워 관계일 때만 보인다) */
+  followsMe?: boolean;
   isFriend: boolean;
 }
 

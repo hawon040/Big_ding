@@ -117,9 +117,8 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
   // 마이페이지 > 관심 기술 "수정": A-03 온보딩을 edit 모드로 다시 연다
   const [editingInterests, setEditingInterests] = useState<TopicKey[] | null>(null);
   const [myScreenKey, setMyScreenKey] = useState(0);
+  const [homeKey, setHomeKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // 설정 > 공지사항: 커뮤니티의 "공지사항"(event) 게시판을 설정 위에 쌓아서 보여준다
-  const [announcementsOpen, setAnnouncementsOpen] = useState(false);
   const [chatView, setChatView] = useState<ChatView | null>(null);
   const [myId, setMyId] = useState<string | null>(null);
   // 프로필·팔로우 목록·피드 상세 스택. 커뮤니티 글(openPost)을 열면 스택을 비운다 —
@@ -174,11 +173,16 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
     };
   }, [tab, chatView, notificationsOpen]);
 
+  // 탭 위에 다른 화면이 하나라도 열려 있는지 (홈 화면이 다시 보이게 될 때 새로고침할 거리를 판단한다)
+  const overlayOpen = Boolean(feedWriting || writeTarget || editingInterests || editingProfile || top || openPostId || chatView || settingsOpen || notificationsOpen);
+
   let content: ReactNode;
   switch (tab) {
     case "home":
       content = (
         <HomeScreen
+          key={homeKey}
+          active={!overlayOpen}
           unreadMessages={unreadMessages}
           unreadNotifications={unreadNotifications}
           onOpenFeed={openFeed}
@@ -225,10 +229,19 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
       );
   }
 
+  // 탭 위에 쌓이는 화면 (없으면 null)
+  const overlay: ReactNode = (() => {
   if (feedWriting) {
     return (
       <div className="a-screen flex h-dvh flex-col overflow-hidden">
-        <FeedWriteScreen onBack={() => setFeedWriting(false)} onDone={() => setFeedWriting(false)} />
+        <FeedWriteScreen
+          onBack={() => setFeedWriting(false)}
+          onDone={() => {
+            setFeedWriting(false);
+            setHomeKey((k) => k + 1); // 새 피드가 맨 위에 보이게 홈을 새로 불러온다
+            setTab("home");
+          }}
+        />
       </div>
     );
   }
@@ -348,28 +361,10 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
     );
   }
 
-  if (announcementsOpen) {
-    return (
-      <div className="a-screen flex h-dvh flex-col overflow-hidden">
-        <CommunityScreen
-          initialBoard="event"
-          onBack={() => setAnnouncementsOpen(false)}
-          onOpenPost={openPost}
-          onOpenSearch={() => {
-            setAnnouncementsOpen(false);
-            setSettingsOpen(false);
-            setTab("search");
-          }}
-          onWrite={(board) => setWriteTarget({ mode: "create", board })}
-        />
-      </div>
-    );
-  }
-
   if (settingsOpen) {
     return (
       <div className="a-screen flex h-dvh flex-col overflow-hidden">
-        <SettingsScreen onBack={() => setSettingsOpen(false)} onOpenAnnouncements={() => setAnnouncementsOpen(true)} />
+        <SettingsScreen onBack={() => setSettingsOpen(false)} />
       </div>
     );
   }
@@ -382,10 +377,26 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
     );
   }
 
+  return null;
+  })();
+
+  // 홈 탭은 위에 다른 화면(피드 상세, 프로필 등)이 열려도 언마운트하지 않고 숨겨만 둔다.
+  // 그래야 돌아왔을 때 목록을 다시 불러오지 않고 보던 스크롤 위치 그대로 이어서 볼 수 있다.
+  // (다른 탭은 기존처럼 언마운트: 검색·커뮤니티는 스와이프 뒤로가기 핸들러를 등록해서 숨긴 채 두면 위 화면의 뒤로가기를 가로채고,
+  //  MY는 돌아올 때 프로필 수정 내용을 다시 불러와야 한다)
+  if (overlay && tab !== "home") return overlay;
   return (
-    <div className="a-screen flex h-dvh flex-col overflow-hidden">
-      {content}
-      <BottomTabBar active={tab} onChange={setTab} />
-    </div>
+    <>
+      <div
+        className="a-screen flex h-dvh flex-col overflow-hidden"
+        aria-hidden={overlay ? true : undefined}
+        // display:none은 스크롤 위치를 잃으므로, 자리를 유지한 채 안 보이게만 한다
+        style={overlay ? { position: "fixed", inset: 0, visibility: "hidden", pointerEvents: "none" } : undefined}
+      >
+        {content}
+        <BottomTabBar active={tab} onChange={setTab} />
+      </div>
+      {overlay}
+    </>
   );
 }

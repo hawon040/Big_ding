@@ -51,9 +51,11 @@ export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFo
 
   const empty = { items: [], nextCursor: null };
   const canViewContent = !!profile && !profile.isWithdrawn && (profile.isMe || !profile.isPrivate || profile.isMutualFollow);
+  // 피드는 나와 팔로우 관계(내가 팔로우하거나 나를 팔로우)인 사람 것만 볼 수 있다 (서버 규칙과 같음)
+  const canViewFeeds = canViewContent && (!!profile?.isMe || !!profile?.isFollowing || !!profile?.followsMe);
   const feeds = useInfiniteList(
-    (cursor) => (tab === "feeds" && canViewContent ? userApi.feeds(userId, cursor) : Promise.resolve(empty)),
-    [tab, userId, canViewContent],
+    (cursor) => (tab === "feeds" && canViewFeeds ? userApi.feeds(userId, cursor) : Promise.resolve(empty)),
+    [tab, userId, canViewFeeds],
   );
   const posts = useInfiniteList(
     (cursor) => (tab === "posts" && canViewContent ? userApi.posts(userId, cursor) : Promise.resolve(empty)),
@@ -161,7 +163,12 @@ export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFo
                 <UnderlineTabs tabs={TABS} active={tab} onChange={setTab} label="게시물" />
 
                 <div className="flex w-full flex-1 flex-col items-start gap-[4px]">
-                  {tab === "feeds" && <FeedGrid list={feeds} emptyTitle="올린 피드가 없어요" onOpen={onOpenFeed} />}
+                  {tab === "feeds" &&
+                    (canViewFeeds ? (
+                      <FeedGrid list={feeds} emptyTitle="올린 피드가 없어요" onOpen={onOpenFeed} />
+                    ) : (
+                      <EmptyState title="팔로우하면 피드를 볼 수 있어요" description="피드는 팔로잉·팔로워끼리만 보여요" />
+                    ))}
                   {tab === "posts" && <PostRows list={posts} emptyTitle="작성한 커뮤니티 글이 없어요" onOpen={onOpenPost} />}
                 </div>
               </>

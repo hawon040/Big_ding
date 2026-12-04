@@ -6,11 +6,24 @@ const includesId = (list, id) => (list || []).some((x) => sameId(x, id));
 // 나와 서로 보이지 않아야 하는 사용자(내가 차단했거나 나를 차단한 사람) id 목록과 내 정보.
 const getViewerContext = async (meId) => {
   const [me, blockedMe] = await Promise.all([
-    User.findById(meId).select("blockedUsers following interests").lean(),
+    User.findById(meId).select("blockedUsers following followers interests").lean(),
     User.find({ blockedUsers: meId }).select("_id").lean(),
   ]);
   const excluded = [...(me?.blockedUsers || []), ...blockedMe.map((u) => u._id)];
-  return { me: me || { _id: meId, following: [], blockedUsers: [], interests: [] }, excluded };
+  return { me: me || { _id: meId, following: [], followers: [], blockedUsers: [], interests: [] }, excluded };
+};
+
+// 피드(사진 게시물)는 나와 팔로우 관계인 사람(내가 팔로우하거나 나를 팔로우하는 사람)의 것만 보인다. 내 피드는 항상 보인다.
+const isFeedConnected = ({ me }, authorId) =>
+  sameId(authorId, me._id) || includesId(me.following, authorId) || includesId(me.followers, authorId);
+
+// 피드 목록에 나올 수 있는 작성자 id (나 + 팔로잉 + 팔로워, 차단 관계 제외)
+const feedAuthorIds = ({ me, excluded }) => {
+  const ids = new Map();
+  [me._id, ...(me.following || []), ...(me.followers || [])].forEach((id) => {
+    if (id && !includesId(excluded, id)) ids.set(String(id), id);
+  });
+  return [...ids.values()];
 };
 
 const isBlockedBetween = (a, b) =>
@@ -47,4 +60,4 @@ const canAccessPost = async (post, userId) => {
   return true;
 };
 
-module.exports = { sameId, includesId, getViewerContext, isBlockedBetween, visiblePostsFilter, canAccessPost };
+module.exports = { sameId, includesId, getViewerContext, isBlockedBetween, visiblePostsFilter, canAccessPost, isFeedConnected, feedAuthorIds };

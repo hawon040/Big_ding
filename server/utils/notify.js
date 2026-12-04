@@ -78,12 +78,15 @@ const notifyStudyRecruit = async (post) => {
 };
 
 // 피드 해시태그 알림: 그 태그를 구독(User.tagAlerts)한 사람에게 보낸다. 작성자 본인·차단 관계·탈퇴자는 제외.
+// 피드는 팔로우 관계인 사람에게만 보이므로, 알림도 작성자와 팔로우 관계(팔로잉·팔로워)인 사람에게만 보낸다.
 // 한 사람이 여러 태그를 구독해도 알림은 1개(가장 먼저 겹치는 태그 기준).
 const notifyFeedTags = async (feed) => {
   if (!feed.tags?.length) return 0;
-  const author = await User.findById(feed.author).select("blockedUsers").lean();
+  const author = await User.findById(feed.author).select("blockedUsers following followers").lean();
+  const connected = [...(author?.following || []), ...(author?.followers || [])];
+  if (!connected.length) return 0;
   const recipients = await User.find({
-    _id: { $ne: feed.author, $nin: author?.blockedUsers || [] },
+    _id: { $ne: feed.author, $in: connected, $nin: author?.blockedUsers || [] },
     blockedUsers: { $ne: feed.author },
     tagAlerts: { $in: feed.tags },
     isWithdrawn: { $ne: true },

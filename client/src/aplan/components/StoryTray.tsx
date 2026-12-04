@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { Camera, Plus } from "lucide-react";
 import type { StoryTrayItem } from "@/types/aplan";
 import { Avatar } from "./Avatar";
 
@@ -7,20 +7,22 @@ interface StoryTrayProps {
   items: StoryTrayItem[];
   /** 스토리가 있는 항목을 눌렀을 때(보기) */
   onOpen: (index: number) => void;
-  /** 올리기: 갤러리에서 사진을 고르면 호출된다 */
+  /** 올리기: 갤러리에서 사진을 고르거나 카메라로 찍으면 호출된다 */
   onPickPhoto: (file: File) => void;
 }
 
 // 눌렀을 때 갤러리 선택창이 뜨는 영역. JS로 input.click()을 부르지 않고, 투명한 파일 입력창을 위에 덮어
 // 사용자의 탭이 입력창에 직접 닿게 한다 — 모바일 사파리·앱 내 브라우저 등 어디서든 막히지 않는다.
 // className에는 위치 지정(relative 또는 absolute)을 호출하는 쪽에서 반드시 넣는다(입력창이 이 영역을 덮는다).
-function PhotoPicker({ label, onPick, className, children }: { label: string; onPick: (file: File) => void; className?: string; children: ReactNode }) {
+// capture를 주면 갤러리 대신 휴대폰 카메라가 바로 열린다 (PC 브라우저에서는 일반 파일 선택창).
+function PhotoPicker({ label, onPick, className, capture, children }: { label: string; onPick: (file: File) => void; className?: string; capture?: "environment" | "user"; children: ReactNode }) {
   return (
     <span className={className}>
       {children}
       <input
         type="file"
         accept="image/*"
+        capture={capture}
         aria-label={label}
         className="absolute inset-0 size-full cursor-pointer opacity-0"
         onChange={(e) => {
@@ -41,6 +43,17 @@ export function StoryTray({ items, onOpen, onPickPhoto }: StoryTrayProps) {
   return (
     <div className="-mx-[20px] w-[calc(100%+40px)] shrink-0 overflow-x-auto px-[20px] [scrollbar-width:none]">
       <ul className="m-0 flex w-max list-none gap-[14px] p-0" aria-label="스토리">
+        {/* 카메라: 지금 찍은 사진을 바로 스토리 편집 화면으로 */}
+        <li className="flex w-[72px] flex-col items-center gap-[6px]">
+          <PhotoPicker label="카메라로 찍어서 스토리 올리기" capture="environment" onPick={onPickPhoto} className="relative flex size-[72px]">
+            <span className="flex size-[72px] items-center justify-center" style={{ borderRadius: "50%", background: "var(--a-color-surface-muted)" }}>
+              <Camera size={28} strokeWidth={1.5} style={{ color: "var(--a-color-text-primary)" }} aria-hidden />
+            </span>
+          </PhotoPicker>
+          <span className="w-full truncate text-center text-[12px] leading-[14px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>
+            카메라
+          </span>
+        </li>
         {items.map((item, index) => {
           const name = item.isMe ? "내 스토리" : item.user?.nickname ?? "알 수 없음";
           const hasStory = item.count > 0;
