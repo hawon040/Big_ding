@@ -31,13 +31,20 @@ describe("스토리 작성", () => {
 describe("사진 위 글", () => {
   const ok = { text: "안녕", x: 0.5, y: 0.25, size: 0.08, color: "#FFE066" };
 
-  test("글(위치·크기·색)을 저장하고 조회에서 그대로 돌려준다", async () => {
+  test("글(위치·크기·색·각도)을 저장하고 조회에서 그대로 돌려준다", async () => {
     const me = await createUser();
-    const res = await postStory(me.token, undefined, [ok, { text: "둘째", x: 0, y: 1, size: 0.2, color: "bad" }]);
+    const res = await postStory(me.token, undefined, [
+      ok,
+      { text: "둘째", x: 0, y: 1, size: 0.2, color: "bad" },
+      { text: "셋째", x: 0.5, y: 0.5, size: 0.1, color: "#000000", rotation: 200 },
+      { text: "넷째", x: 0.5, y: 0.5, size: 0.1, color: "#000000", rotation: -15.26 },
+    ]);
     expect(res.status).toBe(201);
     expect(res.body.texts).toEqual([
-      { text: "안녕", x: 0.5, y: 0.25, size: 0.08, color: "#ffe066" }, // 색은 소문자로 정규화
-      { text: "둘째", x: 0, y: 1, size: 0.2, color: "#ffffff" }, // 잘못된 색은 흰색으로
+      { text: "안녕", x: 0.5, y: 0.25, size: 0.08, color: "#ffe066", rotation: 0 }, // 색은 소문자로 정규화, 각도 없으면 0
+      { text: "둘째", x: 0, y: 1, size: 0.2, color: "#ffffff", rotation: 0 }, // 잘못된 색은 흰색으로
+      { text: "셋째", x: 0.5, y: 0.5, size: 0.1, color: "#000000", rotation: -160 }, // 각도는 -180~180으로 맞춘다
+      { text: "넷째", x: 0.5, y: 0.5, size: 0.1, color: "#000000", rotation: -15.3 }, // 소수 첫째 자리까지
     ]);
     const list = (await api(me.token).get(`/api/stories/user/${me.id}`)).body.items;
     expect(list[0].texts[0].text).toBe("안녕");
@@ -48,6 +55,7 @@ describe("사진 위 글", () => {
     expect((await postStory(me.token, undefined, Array.from({ length: 6 }, () => ok))).status).toBe(400);
     expect((await postStory(me.token, undefined, [{ ...ok, text: "  " }])).status).toBe(400);
     expect((await postStory(me.token, undefined, [{ ...ok, text: "가".repeat(101) }])).status).toBe(400);
+    expect((await postStory(me.token, undefined, [{ ...ok, rotation: "90" }])).status).toBe(400); // 각도는 숫자만
     expect((await postStory(me.token, undefined, [{ ...ok, x: 1.2 }])).status).toBe(400);
     expect((await postStory(me.token, undefined, [{ ...ok, size: 0.5 }])).status).toBe(400);
     expect((await postStory(me.token, undefined, [{ ...ok, y: "0.5" }])).status).toBe(400);
