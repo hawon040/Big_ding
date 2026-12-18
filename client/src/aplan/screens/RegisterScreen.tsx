@@ -6,9 +6,8 @@ import { PrimaryButton } from "@/aplan/components/PrimaryButton";
 import { alertDialog } from "@/aplan/components/Dialog";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
+import { StudentVerifyModal } from "./StudentVerifyModal";
 
-// 담당 교수 (서버 routes/auth.js의 교수별 인증번호와 같은 이름이어야 한다)
-const PROFESSORS = ["유진호", "차대현", "홍진근"] as const;
 const GRADES = [1, 2, 3, 4] as const;
 const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>]).{8,}$/;
 const PHONE_RULE = /^010-\d{4}-\d{4}$/;
@@ -23,7 +22,7 @@ const formatPhone = (value: string) => {
 const NICKNAME_RULE = /^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z0-9\s]+$/;
 const NICKNAME_MAX = 10;
 
-type Field = "studentId" | "nickname" | "professor" | "code" | "phone" | "password" | "confirmPassword";
+type Field = "studentId" | "nickname" | "phone" | "password" | "confirmPassword";
 type Errors = Partial<Record<Field, string>>;
 
 interface RegisterScreenProps {
@@ -40,8 +39,6 @@ export function RegisterScreen({ onBack, onDone }: RegisterScreenProps) {
   useSwipeBack(onBack);
   const [studentId, setStudentId] = useState("");
   const [nickname, setNickname] = useState("");
-  const [professor, setProfessor] = useState("");
-  const [code, setCode] = useState("");
   const [phone, setPhone] = useState("");
   const [grade, setGrade] = useState<number | null>(null);
   const [password, setPassword] = useState("");
@@ -49,9 +46,9 @@ export function RegisterScreen({ onBack, onDone }: RegisterScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
 
   const [nicknameChecked, setNicknameChecked] = useState(false);
-  const [verified, setVerified] = useState(false);
+  const [studentVerified, setStudentVerified] = useState(false);
+const [showVerify, setShowVerify] = useState(false);
   const [checkingNickname, setCheckingNickname] = useState(false);
-  const [verifying, setVerifying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
 
@@ -76,33 +73,14 @@ export function RegisterScreen({ onBack, onDone }: RegisterScreenProps) {
     }
   };
 
-  const verifyCode = async () => {
-    const next: Errors = {};
-    if (!studentId.trim()) next.studentId = "학번을 입력해주세요.";
-    if (!nicknameChecked) next.nickname = "닉네임 중복확인을 먼저 해주세요.";
-    if (!professor) next.professor = "담당 교수님을 선택해주세요.";
-    if (!code.trim()) next.code = "교수님께 받은 인증번호를 입력해주세요.";
-    setErrors((prev) => ({ ...prev, studentId: undefined, professor: undefined, code: undefined, ...next }));
-    if (Object.keys(next).length) return;
-
-    setVerifying(true);
-    try {
-      await api.post("/auth/verify-code", { studentId: studentId.trim(), professor, code: code.trim() });
-      setVerified(true);
-    } catch (err) {
-      const message = serverMessage(err);
-      // "이미 가입된 학번입니다"는 학번 칸, 나머지(인증번호 틀림·시도 횟수 초과 등)는 인증번호 칸에
-      setError(message.includes("학번") ? "studentId" : "code", message);
-    } finally {
-      setVerifying(false);
-    }
-  };
+  
+    
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const next: Errors = {};
+    if (!studentVerified) next.studentId = "학번 인증을 먼저 해주세요.";
     if (!nicknameChecked) next.nickname = "닉네임 중복확인을 먼저 해주세요.";
-    if (!verified) next.code = "인증번호 확인을 먼저 해주세요.";
     if (!phone) next.phone = "비밀번호를 잊었을 때 본인 확인에 쓸 전화번호를 입력해주세요.";
 else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 형식으로 입력해주세요.";
     if (!PASSWORD_RULE.test(password)) next.password = "8자 이상, 영문·숫자·특수문자를 모두 넣어주세요.";
@@ -113,15 +91,13 @@ else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 �
 
     setSubmitting(true);
     try {
-      await api.post("/auth/register", {
-        studentId: studentId.trim(),
-        name: nickname.trim(),
-        professor,
-        code: code.trim(),
-        phone,
-        password,
-        grade: grade ?? undefined,
-      });
+await api.post("/auth/register", {
+  studentId: studentId.trim(),
+  name: nickname.trim(),
+  phone,
+  password,
+  grade: grade ?? undefined,
+});
       await alertDialog("회원가입이 완료됐어요", "가입한 학번으로 로그인해주세요.");
       onDone();
     } catch (err) {
@@ -148,32 +124,40 @@ else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 �
             회원가입
           </h1>
           <p className="m-0 text-[14px] leading-[17px] [word-break:keep-all]" style={{ color: "var(--a-color-text-secondary)" }}>
-            학번과 교수님께 받은 인증번호로 가입해요
+            학번과 학교 이메일로 가입해요
           </p>
         </div>
 
-        <Field label="학번">
-          <TextField
-            label="학번"
-            placeholder="예) 20210001"
-            inputMode="numeric"
-            autoComplete="username"
-            maxLength={8}
-            value={studentId}
-            disabled={verified}
-            error={errors.studentId}
-            onChange={(e) => {
-              setStudentId(e.target.value);
-              setError("studentId");
-            }}
-          />
-        </Field>
+        <Field label="학번" hint={studentVerified ? "학번 인증이 완료됐어요" : undefined}>
+  <InlineAction
+    done={studentVerified}
+    busy={false}
+disabled={studentVerified}    
+actionLabel="인증하기"
+    doneLabel="인증 완료"
+    onAction={() => setShowVerify(true)}
+  >
+    <TextField
+      label="학번"
+      placeholder="예) 20210001"
+      inputMode="numeric"
+      autoComplete="username"
+      maxLength={8}
+      value={studentId}
+      disabled={studentVerified}
+      error={errors.studentId}
+      onChange={(e) => {
+        setStudentId(e.target.value);
+        setError("studentId");
+      }}
+    />
+  </InlineAction>
+</Field>
 
         <Field label="닉네임" hint={nicknameChecked ? "사용할 수 있는 닉네임이에요" : undefined}>
           <InlineAction
             done={nicknameChecked}
             busy={checkingNickname}
-            disabled={verified}
             actionLabel="중복확인"
             doneLabel="확인됨"
             onAction={checkNickname}
@@ -183,7 +167,6 @@ else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 �
               placeholder={`${NICKNAME_MAX}자 이내 (예: 홍길동)`}
               maxLength={NICKNAME_MAX}
               value={nickname}
-              disabled={verified}
               error={errors.nickname}
               onChange={(e) => {
                 setNickname(e.target.value);
@@ -194,48 +177,7 @@ else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 �
           </InlineAction>
         </Field>
 
-        <Field label="담당 교수" error={errors.professor}>
-          <div className="flex w-full flex-wrap gap-[8px]" role="radiogroup" aria-label="담당 교수">
-            {PROFESSORS.map((p) => (
-              <Chip
-                key={p}
-                selected={professor === p}
-                disabled={verified}
-                onClick={() => {
-                  setProfessor(p);
-                  setError("professor");
-                }}
-              >
-                {p} 교수님
-              </Chip>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="인증번호" hint={errors.code ? undefined : verified ? "인증이 완료됐어요" : "교수님께 받은 2자리 번호예요"}>
-          <InlineAction
-            done={verified}
-            busy={verifying}
-            disabled={verified}
-            actionLabel="인증 확인"
-            doneLabel="인증 완료"
-            onAction={verifyCode}
-          >
-            <TextField
-              label="인증번호"
-              placeholder="2자리"
-              inputMode="numeric"
-              maxLength={2}
-              value={code}
-              disabled={verified}
-              error={errors.code}
-              onChange={(e) => {
-                setCode(e.target.value);
-                setError("code");
-              }}
-            />
-          </InlineAction>
-        </Field>
+        
 
         <Field label="전화번호" hint={errors.phone ? undefined : "비밀번호를 잊었을 때 본인 확인에만 써요"}>
           <TextField
@@ -311,6 +253,19 @@ else if (!PHONE_RULE.test(phone)) next.phone = "전화번호는 010-1234-5678 �
           가입 완료
         </PrimaryButton>
       </form>
+
+      {showVerify && (
+        <StudentVerifyModal
+          initialStudentId={studentId}
+          onClose={() => setShowVerify(false)}
+          onVerified={(id) => {
+            setStudentId(id);
+            setStudentVerified(true);
+            setShowVerify(false);
+            setError("studentId");
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -354,7 +309,7 @@ function InlineAction({
   children,
   done,
   busy,
-  disabled,
+  disabled = false,
   actionLabel,
   doneLabel,
   onAction,
@@ -362,7 +317,7 @@ function InlineAction({
   children: ReactNode;
   done: boolean;
   busy: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   actionLabel: string;
   doneLabel: string;
   onAction: () => void;
