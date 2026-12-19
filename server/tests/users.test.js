@@ -2,6 +2,7 @@ const { setupDb, createUser, api, createPost, flush, User } = require("./helpers
 const Notification = require("../models/Notification");
 const Report = require("../models/Report");
 const Feed = require("../models/Feed");
+const jwt = require("jsonwebtoken");
 
 setupDb();
 
@@ -175,14 +176,39 @@ describe("POST /api/reports", () => {
 });
 
 describe("회원가입·탈퇴", () => {
+  test("학교 이메일은 bu.ac.kr만 허용하고 Gmail 설정이 없으면 명확히 실패", async () => {
+    const invalidStudentId = await api().post("/api/auth/school-email/send-code").send({ studentId: "2025" });
+    expect(invalidStudentId.status).toBe(400);
+
+    const injectedEmail = await api().post("/api/auth/school-email/send-code").send({
+      studentId: "20259999",
+      email: "student@gmail.com",
+    });
+    expect(injectedEmail.status).toBe(400);
+
+    delete process.env.GMAIL_USER;
+    delete process.env.GMAIL_APP_PASSWORD;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+    const notConfigured = await api().post("/api/auth/school-email/send-code").send({ studentId: "20259999" });
+    expect(notConfigured.status).toBe(503);
+  });
+
   test("회원가입에 학과·학년, 탈퇴 시 비밀번호 확인과 팔로우 카운트 정리", async () => {
+    const verificationToken = jwt.sign(
+      { purpose: "school-email-verification", studentId: "20259999", email: "20259999@bu.ac.kr" },
+      process.env.JWT_SECRET,
+      { expiresIn: "5m" }
+    );
     const reg = await api().post("/api/auth/register").send({
-      studentId: "20259999", name: "새내기", professor: "유진호", code: "11",
+      studentId: "20259999", name: "새내기",
       password: "pw1234!!", phone: "010-1111-2222", department: "빅데이터학과", grade: 1,
+      schoolEmailVerificationToken: verificationToken,
     });
     expect(reg.status).toBe(200);
     const created = await User.findOne({ studentId: "20259999" });
     expect(created).toMatchObject({ department: "AI 빅데이터 학과", grade: 1, onboardingCompleted: false });
+    expect(created.schoolEmail).toBe("20259999@bu.ac.kr");
 
     const me = await createUser();
     const fan = await createUser();

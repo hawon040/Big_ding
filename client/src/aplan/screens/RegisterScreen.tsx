@@ -44,6 +44,7 @@ export function RegisterScreen({ onBack, onDone }: RegisterScreenProps) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [schoolEmailVerificationToken, setSchoolEmailVerificationToken] = useState("");
 
   const [nicknameChecked, setNicknameChecked] = useState(false);
   const [studentVerified, setStudentVerified] = useState(false);
@@ -97,6 +98,7 @@ await api.post("/auth/register", {
   phone,
   password,
   grade: grade ?? undefined,
+  schoolEmailVerificationToken,
 });
       await alertDialog("회원가입이 완료됐어요", "가입한 학번으로 로그인해주세요.");
       onDone();
@@ -258,8 +260,9 @@ actionLabel="인증하기"
         <StudentVerifyModal
           initialStudentId={studentId}
           onClose={() => setShowVerify(false)}
-          onVerified={(id) => {
+          onVerified={(id, verificationToken) => {
             setStudentId(id);
+            setSchoolEmailVerificationToken(verificationToken);
             setStudentVerified(true);
             setShowVerify(false);
             setError("studentId");

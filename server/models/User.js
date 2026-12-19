@@ -8,7 +8,7 @@ const userSchema = new mongoose.Schema({
   studentId: { type: String, required: true, unique: true },
 
   // 관리자가 부여한 특수번호 2자리 (초기 비번 뒷자리)
-  professorCode: { type: String, required: true },
+  professorCode: { type: String },
 
   // 비밀번호 (pre save에서 자동 해시 암호화)
   password: { type: String, required: true },
@@ -25,9 +25,12 @@ const userSchema = new mongoose.Schema({
   // 담당 교수 (3명 중 1명만 허용)
   professor: {
     type: String,
-    required: true,
     enum: ["유진호", "차대현", "홍진근"],
   },
+
+  // 학교 이메일 인증
+  schoolEmail: { type: String, lowercase: true, trim: true, unique: true, sparse: true },
+  schoolEmailVerifiedAt: { type: Date },
 
   // 비밀번호 찾기(find-password) 본인 확인용 전화번호. 교수별 인증번호는 같은 교수
   // 수강생끼리 공유하는 값이라 타인 계정 탈취에 쓰일 수 있어, 본인만 아는 값인

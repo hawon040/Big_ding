@@ -5,6 +5,18 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const auth = require("../middleware/authMiddleware");
 const { checkAndRecordAttempt, resetAttempts } = require("../utils/codeAttemptLimiter");
+const crypto = require("crypto");
+const nodemailer = require("nodemailer");
+
+const SCHOOL_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const SCHOOL_EMAIL_RESEND_MS = 60 * 1000;
+const SCHOOL_EMAIL_SEND_WINDOW_MS = 60 * 60 * 1000;
+const SCHOOL_EMAIL_SEND_LIMIT = 5;
+const schoolEmailChallenges = new Map();
+const schoolEmailSendCounts = new Map();
+
+const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
+const hashSchoolEmailCode = (code) => crypto.createHash("sha256").update(String(code)).digest("hex");
 
 // 교수별 인증번호 (가입 시 학과 학생인지 확인). 공개 저장소에 적어두면 누구나 볼 수 있으므로
 // 서버 환경변수 PROFESSOR_CODES(JSON, 예: {"유진호":"4821","차대현":"…"})에서 읽는다.
@@ -124,22 +136,166 @@ router.post("/check-nickname", async (req, res) => {
   }
 });
 
+// POST /api/auth/school-email/send-code
+router.post("/school-email/send-code", async (req, res) => {
+  try {
+    const studentId = String(req.body.studentId || "").trim();
+    if (!/^\d{8}$/.test(studentId)) {
+      return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
+    }
+    const email = `${studentId}@bu.ac.kr`;
+    if (req.body.email && normalizeEmail(req.body.email) !== email) {
+      return res.status(400).json({ message: "인증 이메일은 학번@bu.ac.kr 주소로만 보낼 수 있습니다." });
+    }
+
+    const existingEmail = await User.findOne({ schoolEmail: email });
+    if (existingEmail) {
+      return res.status(400).json({ message: "이미 인증에 사용된 학교 이메일입니다." });
+    }
+
+    const gmailUser = String(process.env.GMAIL_USER || "").trim();
+    const gmailPassword = String(process.env.GMAIL_APP_PASSWORD || "").replace(/\s/g, "");
+    if (!gmailUser || !gmailPassword) {
+      return res.status(503).json({ message: "학교 이메일 발송 설정이 완료되지 않았어요." });
+    }
+
+    const challengeKey = `school-email:${studentId}:${email}`;
+    const previous = schoolEmailChallenges.get(challengeKey);
+    const now = Date.now();
+    if (previous && previous.sentAt && now - previous.sentAt < SCHOOL_EMAIL_RESEND_MS) {
+      return res.status(429).json({ message: "잠시 후 다시 인증번호를 요청해주세요." });
+    }
+
+    const sendKey = `${studentId}:${email}`;
+    let sendRecord = schoolEmailSendCounts.get(sendKey);
+    if (!sendRecord || now - sendRecord.windowStartedAt >= SCHOOL_EMAIL_SEND_WINDOW_MS) {
+      sendRecord = { windowStartedAt: now, count: 0 };
+    }
+    if (sendRecord.count >= SCHOOL_EMAIL_SEND_LIMIT) {
+      schoolEmailSendCounts.set(sendKey, sendRecord);
+      return res.status(429).json({ message: "인증번호 발송 횟수를 초과했어요. 1시간 후 다시 시도해주세요." });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const transport = nodemailer.createTransport({
+      host: "smtp.gmail.com",
+      port: 587,
+      secure: false,
+      auth: {
+        user: gmailUser,
+        pass: gmailPassword,
+      },
+    });
+    await transport.sendMail({
+      from: process.env.SCHOOL_EMAIL_FROM || `Big Ding <${gmailUser}>`,
+      to: email,
+      subject: "[빅데이터 커뮤니티] 학교 이메일 인증번호",
+      text: `학교 이메일 인증번호는 ${code} 입니다. 5분 안에 입력해주세요.`,
+      html: `<p>학교 이메일 인증번호는 <strong>${code}</strong> 입니다.</p><p>5분 안에 입력해주세요.</p>`,
+    });
+    schoolEmailChallenges.set(challengeKey, {
+      codeHash: hashSchoolEmailCode(code),
+      expiresAt: now + SCHOOL_EMAIL_CHALLENGE_TTL_MS,
+      sentAt: now,
+      attempts: 0,
+    });
+    sendRecord.count += 1;
+    schoolEmailSendCounts.set(sendKey, sendRecord);
+
+    res.json({ message: "인증번호를 학교 이메일로 보냈어요." });
+  } catch (err) {
+    if (err.code === "EAUTH") {
+      console.error("학교 이메일 발송 인증 실패: Gmail SMTP가 계정 인증을 거부했습니다.");
+      return res.status(503).json({
+        message: "Gmail 로그인이 거부됐어요. GMAIL_USER 계정에서 발급한 앱 비밀번호(16자리)를 확인해주세요.",
+      });
+    }
+    console.error("학교 이메일 발송 오류:", err);
+    res.status(500).json({ message: "인증번호를 보내지 못했어요." });
+  }
+});
+
+// POST /api/auth/school-email/verify-code
+router.post("/school-email/verify-code", async (req, res) => {
+  try {
+    const studentId = String(req.body.studentId || "").trim();
+    const code = String(req.body.code || "").trim();
+    if (!/^\d{8}$/.test(studentId)) {
+      return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
+    }
+    const email = `${studentId}@bu.ac.kr`;
+    if (req.body.email && normalizeEmail(req.body.email) !== email) {
+      return res.status(400).json({ message: "학번과 인증 이메일이 일치하지 않습니다." });
+    }
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ message: "인증번호 6자리를 입력해주세요." });
+    }
+
+    const challengeKey = `school-email:${studentId}:${email}`;
+    const challenge = schoolEmailChallenges.get(challengeKey);
+    if (!challenge || challenge.expiresAt < Date.now()) {
+      schoolEmailChallenges.delete(challengeKey);
+      return res.status(400).json({ message: "인증번호가 만료됐어요. 다시 요청해주세요." });
+    }
+
+    challenge.attempts += 1;
+    if (challenge.attempts > 5) {
+      schoolEmailChallenges.delete(challengeKey);
+      return res.status(429).json({ message: "인증 시도 횟수를 초과했어요. 처음부터 다시 요청해주세요." });
+    }
+
+    const submittedHash = hashSchoolEmailCode(code);
+    const hashMatch = crypto.timingSafeEqual(
+      Buffer.from(challenge.codeHash, "hex"),
+      Buffer.from(submittedHash, "hex")
+    );
+    if (!hashMatch) {
+      return res.status(401).json({ message: "인증번호가 올바르지 않습니다." });
+    }
+
+    schoolEmailChallenges.delete(challengeKey);
+    resetAttempts(`code:${studentId}`);
+    const verificationToken = jwt.sign(
+      { purpose: "school-email-verification", studentId, email },
+      process.env.JWT_SECRET,
+      { expiresIn: "5m" }
+    );
+    res.json({ message: "학교 이메일 인증이 완료됐어요.", verificationToken });
+  } catch (err) {
+    res.status(500).json({ message: "서버 오류" });
+  }
+});
+
 // POST /api/auth/register - 회원가입
 router.post("/register", async (req, res) => {
   try {
-    const { studentId, name, professor, code, password, phone, grade } = req.body;
-    if (!studentId) return res.status(400).json({ message: "학번을 입력해주세요." });
+    const { studentId, name, password, phone, grade, schoolEmailVerificationToken } = req.body;
+    const normalizedStudentId = String(studentId || "").trim();
+    if (!/^\d{8}$/.test(normalizedStudentId)) {
+      return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
+    }
+    const schoolEmail = `${normalizedStudentId}@bu.ac.kr`;
 
+    if (!schoolEmailVerificationToken) {
+      return res.status(400).json({ message: "학교 이메일 인증을 먼저 완료해주세요." });
+    }
+    let verification;
+    try {
+      verification = jwt.verify(schoolEmailVerificationToken, process.env.JWT_SECRET);
+    } catch {
+      return res.status(401).json({ message: "학교 이메일 인증이 만료되었어요. 다시 인증해주세요." });
+    }
+    if (
+      verification.purpose !== "school-email-verification" ||
+      verification.studentId !== normalizedStudentId ||
+      normalizeEmail(verification.email) !== schoolEmail
+    ) {
+      return res.status(400).json({ message: "학교 이메일 인증 정보가 학번과 일치하지 않습니다." });
+    }
     // 학과는 입력과 관계없이 AI 빅데이터 학과로 고정한다. 학년은 선택
     const gradeValue = grade === undefined || grade === null || grade === "" ? undefined : Number(grade);
     if (gradeValue !== undefined && (!Number.isInteger(gradeValue) || gradeValue < 1 || gradeValue > 4)) {
       return res.status(400).json({ message: "학년은 1~4 사이로 선택해주세요." });
-    }
-    if (!guardCodeAttempt(res, studentId)) return;
-
-    // 교수별 인증번호 검증
-    if (!professorCodeMatches(professor, code)) {
-      return res.status(401).json({ message: "인증번호가 올바르지 않습니다." });
     }
 
     // 비밀번호 찾기 본인 확인에 쓸 전화번호. 010으로 시작하는 국내 휴대전화 번호만 허용한다.
@@ -149,20 +305,21 @@ router.post("/register", async (req, res) => {
 const normalizedPhone = normalizePhone(phone); // DB에는 숫자만 저장 (find-password 비교용)
 
     // 중복 학번 체크
-    const exists = await User.findOne({ studentId });
+    const exists = await User.findOne({ studentId: normalizedStudentId });
     if (exists) return res.status(400).json({ message: "이미 가입된 학번입니다." });
+    const emailExists = await User.findOne({ schoolEmail: normalizeEmail(schoolEmail) });
+    if (emailExists) return res.status(400).json({ message: "이미 가입에 사용된 학교 이메일입니다." });
 
-    resetAttempts(`code:${studentId}`);
     // 유저 생성
     const user = new User({
-      studentId,
-      professorCode: code,       // 인증번호 저장
+      studentId: normalizedStudentId,
       password,                  // pre save에서 자동 해시 암호화
       nickname: name,            // 이름을 닉네임으로 저장
-      professor,
       phone: normalizedPhone,
       department: DEPARTMENT,
       grade: gradeValue,
+      schoolEmail: normalizeEmail(schoolEmail),
+      schoolEmailVerifiedAt: new Date(),
       onboardingCompleted: false, // 로그인 후 관심 분야 온보딩으로 이동
       isFirstLogin: false,       // 회원가입으로 생성 → 바로 로그인 가능
     });
