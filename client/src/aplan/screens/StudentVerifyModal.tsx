@@ -144,7 +144,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
           <TextField
             label="학교 이메일"
             type="email"
-            placeholder="student@school.ac.kr"
+            placeholder="student@bu.ac.kr"
             inputMode="email"
             autoComplete="email"
             value={email}
