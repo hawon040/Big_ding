@@ -6,7 +6,7 @@ import { PrimaryButton } from "@/aplan/components/PrimaryButton";
 import "@/styles/aplan-tokens.css";
 
 const STUDENT_ID_RULE = /^\d{8}$/;
-const EMAIL_RULE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SCHOOL_EMAIL_RULE = /^[A-Za-z0-9._%+-]+@bu\.ac\.kr$/i;
 
 interface StudentVerifyModalProps {
   initialStudentId: string;
@@ -21,15 +21,18 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
   const [codeSent, setCodeSent] = useState(false);
   const [errors, setErrors] = useState<{ studentId?: string; email?: string; code?: string }>({});
   const [sending, setSending] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  // 인증확인에 성공하면 서버가 준 토큰. 학번·이메일·인증번호가 바뀌면 다시 확인해야 한다
+  const [verificationToken, setVerificationToken] = useState("");
+  const busy = sending || checking;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !sending && !submitting) onClose();
+      if (event.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, sending, submitting]);
+  }, [onClose, busy]);
 
   const serverMessage = (err: any) =>
     err?.response?.data?.message || "서버에 연결할 수 없어요. 잠시 후 다시 시도해주세요.";
@@ -37,7 +40,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
   const sendCode = async () => {
     const next: typeof errors = {};
     if (!STUDENT_ID_RULE.test(studentId)) next.studentId = "학번 8자리를 입력해주세요.";
-    if (!EMAIL_RULE.test(email.trim())) next.email = "학교 이메일을 입력해주세요.";
+    if (!SCHOOL_EMAIL_RULE.test(email.trim())) next.email = "학교 이메일(@bu.ac.kr)을 입력해주세요.";
     setErrors(next);
     if (Object.keys(next).length) return;
 
@@ -49,6 +52,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
       });
       setCodeSent(true);
       setCode("");
+      setVerificationToken("");
       setErrors((previous) => ({ ...previous, email: undefined, code: undefined }));
     } catch (err) {
       setErrors((previous) => ({ ...previous, email: serverMessage(err) }));
@@ -57,36 +61,43 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
     }
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const checkCode = async () => {
     const next: typeof errors = {};
     if (!STUDENT_ID_RULE.test(studentId)) next.studentId = "학번 8자리를 입력해주세요.";
-    if (!codeSent) next.email = "먼저 인증번호를 보내주세요.";
-    if (!/^\d{6}$/.test(code)) next.code = "인증번호 6자리를 입력해주세요.";
+    if (!codeSent) next.code = "먼저 인증번호를 보내주세요.";
+    else if (!/^\d{6}$/.test(code)) next.code = "인증번호 6자리를 입력해주세요.";
     setErrors(next);
     if (Object.keys(next).length) return;
 
-    setSubmitting(true);
+    setChecking(true);
     try {
       const { data } = await api.post("/auth/school-email/verify-code", {
         studentId: studentId.trim(),
         email: email.trim(),
         code,
       });
-      onVerified(studentId.trim(), data.verificationToken);
+      setVerificationToken(data.verificationToken);
     } catch (err) {
-      const message = serverMessage(err);
-      setErrors((previous) => ({ ...previous, code: message }));
+      setErrors((previous) => ({ ...previous, code: serverMessage(err) }));
     } finally {
-      setSubmitting(false);
+      setChecking(false);
     }
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!verificationToken) {
+      setErrors((previous) => ({ ...previous, code: "인증확인을 먼저 해주세요." }));
+      return;
+    }
+    onVerified(studentId.trim(), verificationToken);
   };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center px-[20px]"
       style={{ background: "rgba(0,0,0,0.4)" }}
-      onClick={() => !sending && !submitting && onClose()}
+      onClick={() => !busy && onClose()}
     >
       <form
         role="dialog"
@@ -105,7 +116,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
           <button
             type="button"
             onClick={onClose}
-            disabled={sending || submitting}
+            disabled={busy}
             aria-label="닫기"
             className="flex size-[28px] items-center justify-center border-0 bg-transparent p-0"
           >
@@ -132,6 +143,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
             onChange={(event) => {
               setStudentId(event.target.value.replace(/\D/g, ""));
               setCodeSent(false);
+              setVerificationToken("");
               setErrors((previous) => ({ ...previous, studentId: undefined, email: undefined, code: undefined }));
             }}
           />
@@ -152,6 +164,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
             onChange={(event) => {
               setEmail(event.target.value.trim());
               setCodeSent(false);
+              setVerificationToken("");
               setErrors((previous) => ({ ...previous, email: undefined, code: undefined }));
             }}
           />
@@ -167,25 +180,49 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
           </button>
         </div>
 
-        {codeSent && (
-          <div className="flex w-full flex-col gap-[8px]">
-            <span className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>인증번호</span>
+        <div className="flex w-full flex-col gap-[8px]">
+          <span className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
+            인증번호
+          </span>
+          <div className="flex items-start gap-[8px]">
             <TextField
               label="인증번호"
-              placeholder="6자리"
+              placeholder="6자리 숫자"
               inputMode="numeric"
+              autoComplete="one-time-code"
               maxLength={6}
               value={code}
               error={errors.code}
+              className="min-w-0 flex-1"
               onChange={(event) => {
                 setCode(event.target.value.replace(/\D/g, ""));
+                setVerificationToken("");
                 setErrors((previous) => ({ ...previous, code: undefined }));
               }}
             />
+            <button
+              type="button"
+              onClick={checkCode}
+              disabled={checking || !!verificationToken}
+              className="h-[45px] shrink-0 border-0 px-[14px] text-[13px] font-bold disabled:cursor-not-allowed"
+              style={{
+                borderRadius: "var(--a-radius-control)",
+                background: "var(--a-color-surface-inverse)",
+                color: "var(--a-color-on-inverse)",
+                opacity: checking ? 0.6 : 1,
+              }}
+            >
+              {checking ? "확인 중..." : verificationToken ? "확인됨" : "인증확인"}
+            </button>
           </div>
-        )}
+          {verificationToken && (
+            <p role="status" className="m-0 text-[12px] leading-[14px]" style={{ color: "var(--a-color-success, #2e9e5b)" }}>
+              학교 이메일 인증이 확인됐어요.
+            </p>
+          )}
+        </div>
 
-        <PrimaryButton type="submit" loading={submitting} className="mt-[4px]">
+        <PrimaryButton type="submit" disabled={!verificationToken} className="mt-[4px]">
           인증 완료
         </PrimaryButton>
       </form>

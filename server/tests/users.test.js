@@ -192,6 +192,28 @@ describe("회원가입·탈퇴", () => {
     delete process.env.SMTP_PASS;
     const notConfigured = await api().post("/api/auth/school-email/send-code").send({ studentId: "20259999" });
     expect(notConfigured.status).toBe(503);
+
+    // 아이디가 학번이 아닌 학교 계정도 형식 검사는 통과한다 (Gmail 설정이 없어 503)
+    const customSchoolEmail = await api().post("/api/auth/school-email/send-code").send({
+      studentId: "20259999",
+      email: "Someone0523@bu.ac.kr",
+    });
+    expect(customSchoolEmail.status).toBe(503);
+  });
+
+  test("학번과 다른 아이디의 학교 이메일로 인증해도 가입되고 그 주소가 저장된다", async () => {
+    const verificationToken = jwt.sign(
+      { purpose: "school-email-verification", studentId: "20258888", email: "someone0523@bu.ac.kr" },
+      process.env.JWT_SECRET,
+      { expiresIn: "5m" }
+    );
+    const reg = await api().post("/api/auth/register").send({
+      studentId: "20258888", name: "다른메일", password: "pw1234!!", phone: "010-3333-4444",
+      schoolEmailVerificationToken: verificationToken,
+    });
+    expect(reg.status).toBe(200);
+    const created = await User.findOne({ studentId: "20258888" });
+    expect(created.schoolEmail).toBe("someone0523@bu.ac.kr");
   });
 
   test("회원가입에 학과·학년, 탈퇴 시 비밀번호 확인과 팔로우 카운트 정리", async () => {

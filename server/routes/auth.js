@@ -16,6 +16,13 @@ const schoolEmailChallenges = new Map();
 const schoolEmailSendCounts = new Map();
 
 const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
+// 학교 계정(@bu.ac.kr)이면 아이디 부분은 학번이 아니어도 된다
+const SCHOOL_EMAIL_RULE = /^[a-z0-9._%+-]+@bu\.ac\.kr$/;
+// 요청의 email을 쓰고, 없으면 예전처럼 학번@bu.ac.kr로 본다. 학교 주소가 아니면 null
+const resolveSchoolEmail = (rawEmail, studentId) => {
+  const email = rawEmail ? normalizeEmail(rawEmail) : `${studentId}@bu.ac.kr`;
+  return SCHOOL_EMAIL_RULE.test(email) ? email : null;
+};
 const hashSchoolEmailCode = (code) => crypto.createHash("sha256").update(String(code)).digest("hex");
 
 // 교수별 인증번호 (가입 시 학과 학생인지 확인). 공개 저장소에 적어두면 누구나 볼 수 있으므로
@@ -143,9 +150,9 @@ router.post("/school-email/send-code", async (req, res) => {
     if (!/^\d{8}$/.test(studentId)) {
       return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
     }
-    const email = `${studentId}@bu.ac.kr`;
-    if (req.body.email && normalizeEmail(req.body.email) !== email) {
-      return res.status(400).json({ message: "인증 이메일은 학번@bu.ac.kr 주소로만 보낼 수 있습니다." });
+    const email = resolveSchoolEmail(req.body.email, studentId);
+    if (!email) {
+      return res.status(400).json({ message: "학교 이메일(@bu.ac.kr)로만 인증할 수 있어요." });
     }
 
     const existingEmail = await User.findOne({ schoolEmail: email });
@@ -223,9 +230,9 @@ router.post("/school-email/verify-code", async (req, res) => {
     if (!/^\d{8}$/.test(studentId)) {
       return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
     }
-    const email = `${studentId}@bu.ac.kr`;
-    if (req.body.email && normalizeEmail(req.body.email) !== email) {
-      return res.status(400).json({ message: "학번과 인증 이메일이 일치하지 않습니다." });
+    const email = resolveSchoolEmail(req.body.email, studentId);
+    if (!email) {
+      return res.status(400).json({ message: "학교 이메일(@bu.ac.kr)로만 인증할 수 있어요." });
     }
     if (!/^\d{6}$/.test(code)) {
       return res.status(400).json({ message: "인증번호 6자리를 입력해주세요." });
@@ -274,8 +281,6 @@ router.post("/register", async (req, res) => {
     if (!/^\d{8}$/.test(normalizedStudentId)) {
       return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
     }
-    const schoolEmail = `${normalizedStudentId}@bu.ac.kr`;
-
     if (!schoolEmailVerificationToken) {
       return res.status(400).json({ message: "학교 이메일 인증을 먼저 완료해주세요." });
     }
@@ -285,10 +290,12 @@ router.post("/register", async (req, res) => {
     } catch {
       return res.status(401).json({ message: "학교 이메일 인증이 만료되었어요. 다시 인증해주세요." });
     }
+    // 인증 때 확인한 학교 이메일을 그대로 저장한다
+    const schoolEmail = normalizeEmail(verification.email);
     if (
       verification.purpose !== "school-email-verification" ||
       verification.studentId !== normalizedStudentId ||
-      normalizeEmail(verification.email) !== schoolEmail
+      !SCHOOL_EMAIL_RULE.test(schoolEmail)
     ) {
       return res.status(400).json({ message: "학교 이메일 인증 정보가 학번과 일치하지 않습니다." });
     }
