@@ -6,6 +6,7 @@ import { PrimaryButton } from "@/aplan/components/PrimaryButton";
 import "@/styles/aplan-tokens.css";
 
 const STUDENT_ID_RULE = /^\d{8}$/;
+const EMAIL_RULE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface StudentVerifyModalProps {
   initialStudentId: string;
@@ -15,6 +16,7 @@ interface StudentVerifyModalProps {
 
 export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: StudentVerifyModalProps) {
   const [studentId, setStudentId] = useState(initialStudentId);
+  const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [errors, setErrors] = useState<{ studentId?: string; email?: string; code?: string }>({});
@@ -35,6 +37,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
   const sendCode = async () => {
     const next: typeof errors = {};
     if (!STUDENT_ID_RULE.test(studentId)) next.studentId = "학번 8자리를 입력해주세요.";
+    if (!EMAIL_RULE.test(email.trim())) next.email = "학교 이메일을 입력해주세요.";
     setErrors(next);
     if (Object.keys(next).length) return;
 
@@ -42,6 +45,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
     try {
       await api.post("/auth/school-email/send-code", {
         studentId: studentId.trim(),
+        email: email.trim(),
       });
       setCodeSent(true);
       setCode("");
@@ -66,6 +70,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
     try {
       const { data } = await api.post("/auth/school-email/verify-code", {
         studentId: studentId.trim(),
+        email: email.trim(),
         code,
       });
       onVerified(studentId.trim(), data.verificationToken);
@@ -91,7 +96,7 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
         onSubmit={handleSubmit}
         onClick={(event) => event.stopPropagation()}
         className="flex w-full max-w-[360px] flex-col gap-[16px] p-[20px]"
-        style={{ borderRadius: "16px", background: "var(--a-color-surface, #fff)" }}
+        style={{ borderRadius: "16px", background: "var(--a-color-bg, #fff)" }}
       >
         <div className="flex items-center justify-between">
           <h2 className="m-0 text-[18px] leading-[22px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
@@ -109,46 +114,47 @@ export function StudentVerifyModal({ initialStudentId, onClose, onVerified }: St
         </div>
 
         <p className="m-0 text-[13px] leading-[16px] [word-break:keep-all]" style={{ color: "var(--a-color-text-secondary)" }}>
-          학교 이메일로 받은 6자리 인증번호를 5분 안에 입력해주세요.
+          학교 이메일로 받은 인증번호를 입력해주세요.
         </p>
 
         <div className="flex w-full flex-col gap-[8px]">
-          <span className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>인증 받을 이메일</span>
-          <div className="flex items-start">
-            <TextField
-              label="인증 이메일 학번"
-              placeholder="학번 8자리"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={8}
-              value={studentId}
-              error={errors.studentId}
-              className="min-w-0 flex-1"
-              style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
-              onChange={(event) => {
-                setStudentId(event.target.value.replace(/\D/g, ""));
-                setCodeSent(false);
-                setErrors((previous) => ({ ...previous, studentId: undefined, email: undefined, code: undefined }));
-              }}
-            />
-            <span
-              className="flex h-[47px] shrink-0 items-center px-[12px] text-[14px]"
-              style={{
-                border: `1px solid ${errors.studentId ? "var(--a-color-danger)" : "var(--a-color-border, #d9d9d9)"}`,
-                borderLeft: 0,
-                borderTopRightRadius: "var(--a-radius-control, 12px)",
-                borderBottomRightRadius: "var(--a-radius-control, 12px)",
-                color: "var(--a-color-text-secondary)",
-              }}
-            >
-              @bu.ac.kr
-            </span>
-          </div>
-          {errors.email && (
-            <p role="alert" className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-danger)" }}>
-              {errors.email}
-            </p>
-          )}
+          <span className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
+            학번
+          </span>
+          <TextField
+            label="학번"
+            placeholder="예) 20210001"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            value={studentId}
+            error={errors.studentId}
+            onChange={(event) => {
+              setStudentId(event.target.value.replace(/\D/g, ""));
+              setCodeSent(false);
+              setErrors((previous) => ({ ...previous, studentId: undefined, email: undefined, code: undefined }));
+            }}
+          />
+        </div>
+
+        <div className="flex w-full flex-col gap-[8px]">
+          <span className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
+            학교 이메일
+          </span>
+          <TextField
+            label="학교 이메일"
+            type="email"
+            placeholder="student@school.ac.kr"
+            inputMode="email"
+            autoComplete="email"
+            value={email}
+            error={errors.email}
+            onChange={(event) => {
+              setEmail(event.target.value.trim());
+              setCodeSent(false);
+              setErrors((previous) => ({ ...previous, email: undefined, code: undefined }));
+            }}
+          />
           <button
             type="button"
             onClick={sendCode}
