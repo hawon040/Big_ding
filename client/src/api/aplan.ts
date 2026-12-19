@@ -4,7 +4,7 @@ import type { BoardKey } from "@/constants/boards";
 import type { TopicKey } from "@/constants/topics";
 import type {
   AdminReportTarget, AdminUser, AuthorSummary, BlockedUser, CommentTree, InquiryItem, ReportItem, SanctionItem, SanctionType, FeedComment, FeedItem, StoryItem, StoryText, StoryTrayItem, Me, MyComment, NotificationItem, Page, PostCard, PostDetail, RecentSearch,
-  TagResult, TopicChipItem, TrendingKeyword, UserProfile, UserSummary,
+  SecureBody, TagResult, TopicChipItem, TrendingKeyword, UserProfile, UserSummary,
 } from "@/types/aplan";
 
 const PAGE_SIZE = 20;
@@ -95,6 +95,25 @@ export interface PostInput {
   /** 전공 강의평가 */
   rating?: number;
   lectureGrade?: string;
+  /** 보안 글: 본문·사진을 암호화해 저장하고 볼 때 지문·Face ID 인증이 필요하다 */
+  isSecure?: boolean;
+}
+
+/** 웹/PWA 생체인증(WebAuthn)에 쓸 일회용 챌린지 */
+export interface UnlockOptions {
+  unlock: { challenge: string; token: string; credentialIds: string[] };
+  register: { challenge: string; token: string; user: { id: string; name: string; displayName: string } };
+}
+export type UnlockProof =
+  | { method: "native" }
+  | { method: "webauthn"; token: string; credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string };
+export interface CredentialRegistration {
+  token: string;
+  id: string;
+  clientDataJSON: string;
+  authenticatorData: string;
+  publicKey: string;
+  publicKeyAlgorithm: number;
 }
 
 const toFormData = (input: PostInput) => {
@@ -108,6 +127,7 @@ const toFormData = (input: PostInput) => {
   if (input.poll) form.append("poll", JSON.stringify(input.poll));
   if (input.rating !== undefined) form.append("rating", String(input.rating));
   if (input.lectureGrade) form.append("lectureGrade", input.lectureGrade);
+  if (input.isSecure !== undefined) form.append("isSecure", String(input.isSecure));
   input.images?.forEach((file) => form.append("images", file));
   return form;
 };
@@ -121,7 +141,7 @@ export const postApi = {
   /** images를 넘기면 사진도 바꾼다: keep(남길 기존 사진 URL, 순서대로) 뒤에 files(새 사진)가 붙는다 */
   update: (
     id: string,
-    data: Partial<Pick<PostInput, "title" | "content" | "topics" | "tags">> & {
+    data: Partial<Pick<PostInput, "title" | "content" | "topics" | "tags" | "isSecure">> & {
       /** null이면 투표 삭제, 값이 있으면 추가·수정, 없으면 그대로 */
       poll?: { question: string; options: string[] } | null;
       /** 강의평가 별점 (0.5~5)·교과군 */
@@ -139,6 +159,7 @@ export const postApi = {
     if (data.poll !== undefined) form.append("poll", JSON.stringify(data.poll));
     if (data.rating !== undefined) form.append("rating", String(data.rating));
     if (data.lectureGrade !== undefined) form.append("lectureGrade", data.lectureGrade);
+    if (data.isSecure !== undefined) form.append("isSecure", String(data.isSecure));
     form.append("keepImages", JSON.stringify(images.keep));
     images.files.forEach((file) => form.append("images", file));
     return api.patch(`/posts/${id}`, form).then((r) => r.data);
@@ -157,6 +178,11 @@ export const postApi = {
     api.delete<RecruitResult>(`/posts/${id}/recruit/join`).then((r) => r.data),
   likers: (id: string) =>
     api.get<{ items: UserSummary[]; total: number }>(`/posts/${id}/likes`).then((r) => r.data),
+  // 보안 글 잠금 해제 (utils/secureUnlock.ts)
+  unlockOptions: (id: string) => api.get<UnlockOptions>(`/posts/${id}/unlock/options`).then((r) => r.data),
+  unlock: (id: string, proof: UnlockProof) => api.post<SecureBody>(`/posts/${id}/unlock`, proof).then((r) => r.data),
+  registerCredential: (data: CredentialRegistration) =>
+    api.post<{ credentialId: string }>("/posts/secure/credentials", data).then((r) => r.data),
 };
 
 

@@ -36,7 +36,7 @@ const cardProjection = (meId) => {
   return {
     board: 1, title: 1, content: 1, images: 1, author: 1, topics: 1, tags: 1, createdAt: 1,
     likeCount: 1, commentCount: 1, scrapCount: 1, viewCount: 1, recruit: 1, acceptedCommentId: 1,
-    visibility: 1, popularityScore: 1, rating: 1, lectureGrade: 1,
+    visibility: 1, popularityScore: 1, rating: 1, lectureGrade: 1, isSecure: 1,
     likes: { $elemMatch: { $eq: me } },
     scraps: { $elemMatch: { $eq: me } },
   };
@@ -64,6 +64,8 @@ const toPostCard = (p, meId) => ({
   rating: p.rating ?? null,
   lectureGrade: p.lectureGrade || null,
   isAnswered: !!p.acceptedCommentId,
+  // 보안 글은 본문·사진이 암호화돼 있어 미리보기·썸네일이 비어 있다 (열람은 POST /posts/:id/unlock)
+  isSecure: !!p.isSecure,
 });
 
 // 투표는 누가 골랐는지(votes의 사용자 id)는 숨기고 옵션별 득표 수와 내가 고른 옵션만 내려준다.
@@ -83,7 +85,8 @@ const toPostDetail = (p, meId, { isFollowingAuthor = false } = {}) => ({
   scrapCount: Array.isArray(p.scraps) ? p.scraps.length : Math.max(0, p.scrapCount || 0),
   content: p.content,
   images: p.images || [],
-  poll: toPoll(p.poll, meId),
+  // 보안 글의 투표는 잠금을 풀어야 보인다 (unlock 응답에 포함)
+  poll: p.isSecure ? null : toPoll(p.poll, meId),
   visibility: p.visibility || "all",
   acceptedCommentId: p.acceptedCommentId ? String(p.acceptedCommentId) : null,
   updatedAt: p.updatedAt,
@@ -120,6 +123,7 @@ module.exports = {
   cardProjection,
   toPostCard,
   toPostDetail,
+  toPoll,
   toUserSummary,
   toFeed,
 };

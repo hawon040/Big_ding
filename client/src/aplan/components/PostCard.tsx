@@ -1,4 +1,4 @@
-import { Bookmark, Heart, MessageCircle } from "lucide-react";
+import { Bookmark, Heart, Lock, MessageCircle } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
 import { TOPIC_MAP } from "@/constants/topics";
@@ -51,6 +51,13 @@ export function PostCard({ post, onOpen, onToggleLike, onToggleScrap }: PostCard
         <span className="line-clamp-2 w-full text-[15px] leading-[18px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
           {post.title}
         </span>
+        {/* 보안 글은 본문이 암호화돼 있어 미리보기 대신 잠금 표시 */}
+        {post.isSecure && (
+          <span className="flex items-center gap-[4px] text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-icon)" }}>
+            <Lock size={12} strokeWidth={2} aria-hidden />
+            보안 글 · 지문·Face ID로 열 수 있어요
+          </span>
+        )}
         {/* 2:126·2:127 → 본문 미리보기 2줄 */}
         {post.contentPreview && (
           <span className="line-clamp-2 h-[26px] w-full text-[12px] leading-[13px] font-normal" style={{ color: "var(--a-color-icon)" }}>

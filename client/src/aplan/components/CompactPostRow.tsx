@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { TOPIC_MAP } from "@/constants/topics";
 import { BOARDS } from "@/constants/boards";
 import { formatTime } from "@/utils";
@@ -20,6 +21,7 @@ export function CompactPostRow({ post, onOpen }: CompactPostRowProps) {
       className="flex w-full flex-col items-start gap-[4px] border-0 bg-transparent py-[12px] px-0 text-left"
     >
       <span className="line-clamp-2 w-full text-[15px] leading-[18px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>
+        {post.isSecure && <Lock size={13} strokeWidth={2} aria-label="보안 글" className="mr-[4px] inline-block align-[-1px]" />}
         {post.title}
       </span>
       <span className="text-[12px] leading-[14px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>{meta}</span>

@@ -38,7 +38,8 @@ const postSchema = new mongoose.Schema({
   content: {
     type: String,
     default: "",
-    required: [function () { return !this.poll; }, "내용을 입력해주세요."],
+    // 보안 글은 본문이 secureBody에 암호화되어 들어가므로 이 필드는 비어 있다.
+    required: [function () { return !this.poll && !this.isSecure; }, "내용을 입력해주세요."],
   },
   images: [{ type: String }],           // 서버 업로드 이미지 URL
   tags: [{ type: String }],
@@ -59,6 +60,19 @@ const postSchema = new mongoose.Schema({
     type: String,
     enum: ["all", "followers", "private"],
     default: "all",
+  },
+  // 일반/보안 분류. 보안 글은 본문·사진 주소를 utils/postCrypto.js로 2중 암호화해 secureBody에만 저장하고
+  // (content는 "", images는 []), 볼 때마다 지문·Face ID 인증(POST /api/posts/:id/unlock)을 거쳐야 내려준다.
+  isSecure: { type: Boolean, default: false },
+  secureBody: {
+    type: new mongoose.Schema({
+      v: { type: Number, required: true },      // 암호화 형식 버전
+      kid: { type: String, required: true },    // 데이터 키를 감싼 마스터 키 id
+      key: { type: String, required: true },    // 마스터 키로 암호화한 글 전용 데이터 키
+      data: { type: String, required: true },   // 데이터 키로 암호화한 { content, images }
+    }, { _id: false }),
+    default: undefined,
+    select: false, // 암호문도 기본 조회·응답에서 뺀다
   },
 
   // 목록마다 배열 길이/댓글 수를 집계하지 않도록 카운트를 문서에 저장한다.

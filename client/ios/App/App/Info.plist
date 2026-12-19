@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>스토리에 올릴 사진을 찍으려면 카메라 접근이 필요해요.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>보안 글을 열 때 Face ID로 본인인지 확인합니다.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>피드와 스토리에 올릴 사진을 고르려면 사진 접근이 필요해요.</string>
   <key>CAPACITOR_DEBUG</key>

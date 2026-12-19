@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
 import { BOARDS } from "@/constants/boards";
@@ -35,6 +36,7 @@ export function PostListItem({ post, onOpen, highlight }: PostListItemProps) {
           <StatusBadges post={post} />
         </span>
         <span className="line-clamp-2 w-full text-[15px] leading-[18px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>
+          {post.isSecure && <Lock size={13} strokeWidth={2} aria-label="보안 글" className="mr-[4px] inline-block align-[-1px]" />}
           <Highlighted text={post.title} query={highlight} />
         </span>
         <span className="text-[11px] leading-[13px] font-normal whitespace-nowrap" style={{ color: "var(--a-color-text-secondary)" }}>

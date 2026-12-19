@@ -111,6 +111,21 @@ const userSchema = new mongoose.Schema({
     select: false,
     default: [],
   },
+  // 보안 글 열람용 생체인증 기기 키 (웹/PWA의 WebAuthn 패스키, utils/webauthn.js).
+  // 공개키만 저장하고 개인키는 휴대폰 보안 칩을 떠나지 않는다. 기본 조회에서는 뺀다.
+  webauthnCredentials: {
+    type: [{
+      _id: false,
+      credentialId: { type: String, required: true },
+      publicKey: { type: String, required: true }, // SPKI DER (base64url)
+      alg: { type: Number, required: true },        // COSE 알고리즘 (-7 ES256, -257 RS256, -8 EdDSA)
+      signCount: { type: Number, default: 0 },
+      createdAt: { type: Date, default: Date.now },
+      lastUsedAt: { type: Date },
+    }],
+    select: false,
+    default: [],
+  },
   appSettings: {
     darkMode: { type: Boolean, default: false },    // 저장만 (다크 테마 색상은 다음 작업)
   },

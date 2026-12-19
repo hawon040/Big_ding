@@ -43,6 +43,8 @@ export interface PostCard {
   rating?: number | null;
   lectureGrade?: string | null;
   isAnswered: boolean;
+  /** 보안 글: 본문·사진이 암호화돼 있어 미리보기·썸네일이 비어 있고, 지문·Face ID로 잠금을 풀어야 보인다 */
+  isSecure?: boolean;
 }
 
 export interface Poll {
@@ -62,6 +64,13 @@ export interface PostDetail extends PostCard {
   isFollowingAuthor: boolean;
     /** 스터디·공모전 모집글: 내가 참여했는지 */
   isJoined?: boolean;
+}
+
+/** 보안 글 잠금 해제(POST /posts/:id/unlock) 응답 */
+export interface SecureBody {
+  content: string;
+  images: string[];
+  poll: Poll | null;
 }
 
 export interface CommentNode {

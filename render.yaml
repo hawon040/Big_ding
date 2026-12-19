@@ -34,3 +34,7 @@ services:
         sync: false
       - key: SCHOOL_EMAIL_FROM
         sync: false
+      # 보안 글 2중 암호화 마스터 키 (선택, 대시보드에서 입력). 비우면 JWT_SECRET에서 파생한 키를 쓴다.
+      # 한 번 정하면 바꾸지 말 것. JWT_SECRET을 바꾸면 그 전에 쓴 보안 글은 열리지 않는다.
+      # - key: POST_ENCRYPTION_KEY
+      #   sync: false

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, Lock, Plus, X } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import { meApi, postApi } from "@/api/aplan";
 import { BOARDS, RECRUIT_BOARDS, type BoardKey } from "@/constants/boards";
@@ -10,6 +10,7 @@ import { PrimaryButton } from "@/aplan/components/PrimaryButton";
 import { BottomSheet, SheetItem } from "@/aplan/components/BottomSheet";
 import { TopicSelectChip } from "@/aplan/components/TopicSelectChip";
 import { ErrorState } from "@/aplan/components/States";
+import { SecureLock } from "@/aplan/components/SecureLock";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 import type { PostDetail } from "@/types/aplan";
 import "@/styles/aplan-tokens.css";
@@ -35,6 +36,8 @@ export function WriteScreen({ initialBoard, editPostId, onDone, onBack }: WriteS
   useSwipeBack(onBack);
   const [editPost, setEditPost] = useState<PostDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // 보안 글은 지문·Face ID로 잠금을 풀어야 원래 본문·사진을 불러와 수정할 수 있다
+  const [editUnlocked, setEditUnlocked] = useState(false);
 
   useEffect(() => {
     if (!editPostId) return;
@@ -50,6 +53,23 @@ export function WriteScreen({ initialBoard, editPostId, onDone, onBack }: WriteS
   }
   if (editPostId && !editPost) {
     return <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-[20px]" aria-busy="true" />;
+  }
+  if (editPost?.isSecure && !editUnlocked) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <WriteHeader title="글 수정" onBack={onBack} />
+        <main className="flex w-full flex-1 flex-col px-[20px] py-[12px]">
+          <SecureLock
+            postId={editPost.id}
+            description="보안 글을 수정하려면 지문·Face ID로 본인 인증이 필요해요."
+            onUnlocked={(body) => {
+              setEditPost({ ...editPost, ...body });
+              setEditUnlocked(true);
+            }}
+          />
+        </main>
+      </div>
+    );
   }
 
   return <WriteForm initialBoard={initialBoard} editPost={editPost ?? undefined} onDone={onDone} onBack={onBack} />;
@@ -115,6 +135,8 @@ function WriteForm({
   const [lectureGrade, setLectureGrade] = useState(initialLectureGrade);
   const [professor, setProfessor] = useState(initialProfessor);
   const [rating, setRating] = useState(editPost?.rating ?? 0);
+  // 일반/보안 분류. 보안 글은 본문·사진이 2중 암호화되어 저장되고 볼 때 지문·Face ID가 필요하다.
+  const [isSecure, setIsSecure] = useState(editPost?.isSecure ?? false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -178,6 +200,7 @@ function WriteForm({
             tags: isLecture ? lectureTags() : tags,
             ...(pollChanged ? { poll: nextPoll } : {}),
             ...(isLecture ? { rating, lectureGrade } : {}),
+            isSecure,
           },
           imagesChanged ? { keep: keptImages, files: images } : undefined,
         );
@@ -193,6 +216,7 @@ function WriteForm({
           poll: hasPoll ? { question: pollQuestion.trim(), options: pollFilled } : undefined,
           rating: isLecture ? rating : undefined,
           lectureGrade: isLecture ? lectureGrade : undefined,
+          isSecure,
         });
         onDone(created._id);
       }
@@ -205,14 +229,7 @@ function WriteForm({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex w-full shrink-0 items-center gap-[12px] px-[20px] py-[12px]">
-        <button type="button" onClick={onBack} aria-label="뒤로 가기" className="flex h-[31px] w-[26px] shrink-0 items-center justify-center border-0 bg-transparent p-0">
-          <ChevronLeft size={26} strokeWidth={1.5} style={{ color: "var(--a-color-text-primary)" }} />
-        </button>
-        <h1 className="m-0 min-w-px flex-1 text-[17px] leading-[20px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
-          {isEdit ? "글 수정" : "글쓰기"}
-        </h1>
-      </header>
+      <WriteHeader title={isEdit ? "글 수정" : "글쓰기"} onBack={onBack} />
 
       <main className="flex min-h-0 w-full flex-1 flex-col items-start gap-[16px] overflow-y-auto px-[20px] py-[4px] pb-[24px]">
         {/* 게시판 (수정 모드에선 바꿀 수 없음) */}
@@ -228,6 +245,43 @@ function WriteForm({
           </span>
           {!isEdit && <ChevronDown size={18} strokeWidth={1.5} style={{ color: "var(--a-color-icon)" }} aria-hidden />}
         </button>
+
+        {/* 일반 / 보안 분류 */}
+        <section className="flex w-full flex-col gap-[8px]" aria-label="글 분류">
+          <span className="text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-text-secondary)" }}>분류</span>
+          <div className="flex w-full gap-[8px]" role="radiogroup">
+            {[
+              { value: false, label: "일반" },
+              { value: true, label: "보안" },
+            ].map((opt) => {
+              const selected = isSecure === opt.value;
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setIsSecure(opt.value)}
+                  className="flex min-w-px flex-1 items-center justify-center gap-[6px] border border-solid py-[11px] text-[14px] leading-[17px] font-bold"
+                  style={{
+                    borderRadius: "var(--a-radius-control)",
+                    borderColor: selected ? "var(--a-color-surface-inverse)" : "var(--a-color-border)",
+                    background: selected ? "var(--a-color-surface-inverse)" : "var(--a-color-bg)",
+                    color: selected ? "var(--a-color-on-inverse)" : "var(--a-color-text-primary)",
+                  }}
+                >
+                  {opt.value && <Lock size={14} strokeWidth={2} aria-hidden />}
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          {isSecure && (
+            <p className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-text-secondary)" }}>
+              내용·사진은 2중 암호화되어 저장되고, 볼 때마다 지문·Face ID 인증이 필요해요. 제목과 태그는 목록에 보여요.
+            </p>
+          )}
+        </section>
 
         {isLecture && (
           <section className="flex w-full flex-col gap-[12px]">
@@ -401,6 +455,19 @@ function WriteForm({
         ))}
       </BottomSheet>
     </div>
+  );
+}
+
+function WriteHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <header className="flex w-full shrink-0 items-center gap-[12px] px-[20px] py-[12px]">
+      <button type="button" onClick={onBack} aria-label="뒤로 가기" className="flex h-[31px] w-[26px] shrink-0 items-center justify-center border-0 bg-transparent p-0">
+        <ChevronLeft size={26} strokeWidth={1.5} style={{ color: "var(--a-color-text-primary)" }} />
+      </button>
+      <h1 className="m-0 min-w-px flex-1 text-[17px] leading-[20px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
+        {title}
+      </h1>
+    </header>
   );
 }
 

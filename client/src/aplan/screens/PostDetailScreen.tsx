@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, ChevronLeft, Flag, Heart, MoreVertical, Send } from "lucide-react";
+import { Bookmark, ChevronLeft, Flag, Heart, Lock, MoreVertical, Send } from "lucide-react";
 import { postApi, commentApi, userApi, reportApi } from "@/api/aplan";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
@@ -9,7 +9,8 @@ import { BottomSheet, SheetItem } from "@/aplan/components/BottomSheet";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
 import { StarRating } from "@/aplan/components/StarRating";
 import { UserListItem } from "@/aplan/components/UserListItem";
-import type { CommentNode, Poll, PostDetail, UserSummary } from "@/types/aplan";
+import { SecureLock } from "@/aplan/components/SecureLock";
+import type { CommentNode, Poll, PostDetail, SecureBody, UserSummary } from "@/types/aplan";
 import { alertDialog, confirmDialog } from "@/aplan/components/Dialog";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
@@ -50,10 +51,22 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // 보안 글: 지문·Face ID로 잠금을 푼 본문. 화면을 떠나면 사라지고, 다시 열면 다시 인증해야 한다.
+  const [unlocked, setUnlocked] = useState(false);
+  const unlockedRef = useRef<SecureBody | null>(null);
+  const locked = !!post?.isSecure && !unlocked;
 
   const loadPost = () => {
     setPostError(null);
-    postApi.get(postId).then(setPost).catch((err) => setPostError(err?.response?.data?.message || "게시물을 찾을 수 없어요."));
+    postApi
+      .get(postId)
+      .then((p) => setPost(p.isSecure && unlockedRef.current ? { ...p, ...unlockedRef.current } : p))
+      .catch((err) => setPostError(err?.response?.data?.message || "게시물을 찾을 수 없어요."));
+  };
+  const applyUnlocked = (body: SecureBody) => {
+    unlockedRef.current = body;
+    setUnlocked(true);
+    setPost((p) => (p ? { ...p, content: body.content, images: body.images, poll: body.poll } : p));
   };
   const loadComments = () => {
     setCommentsError(null);
@@ -66,6 +79,8 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
       .catch((err) => setCommentsError(err?.response?.data?.message || null));
   };
   useEffect(() => {
+    unlockedRef.current = null;
+    setUnlocked(false);
     loadPost();
     loadComments();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,6 +292,15 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
 
               {/* 제목 */}
               <h1 className="m-0 w-full text-[20px] leading-[24px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>{post.title}</h1>
+              {post.isSecure && (
+                <span
+                  className="inline-flex h-[20px] items-center gap-[4px] px-[8px] text-[11px] font-bold"
+                  style={{ borderRadius: "var(--a-radius-pill)", background: "var(--a-color-surface-muted)", color: "var(--a-color-icon)" }}
+                >
+                  <Lock size={11} strokeWidth={2} aria-hidden />
+                  보안 글{unlocked ? " · 인증됨" : ""}
+                </span>
+              )}
 
               {post.rating != null && (
                 <div className="flex items-center gap-[6px]">
@@ -328,11 +352,13 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
 
               
 
+              {/* 보안 글은 지문·Face ID 인증 전까지 본문·투표·사진 자리에 잠금 화면을 둔다 */}
+              {locked && <SecureLock postId={postId} onUnlocked={applyUnlocked} />}
               {/* 본문 (```코드``` 구간은 코드 블록으로 표시) */}
-              {post.content.trim() && <PostBody content={post.content} />}
-              {post.poll && <PollView poll={post.poll} onVote={vote} />}
+              {!locked && post.content.trim() && <PostBody content={post.content} />}
+              {!locked && post.poll && <PollView poll={post.poll} onVote={vote} />}
               {/* 첨부 이미지: 가로 썸네일 줄, 누르면 전체화면으로 확대 */}
-              {post.images.length > 0 && (
+              {!locked && post.images.length > 0 && (
                 <div className="-mx-[20px] flex w-[calc(100%+40px)] shrink-0 gap-[8px] overflow-x-auto px-[20px] [scrollbar-width:none]">
                   {post.images.map((img, i) => (
                     <button
@@ -385,13 +411,16 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
 
               <div className="h-px w-full shrink-0" style={{ background: "var(--a-color-border)" }} aria-hidden />
 
-              {/* 댓글 */}
+              {/* 댓글 (보안 글은 잠금을 풀어야 보인다) */}
               <h2 className="m-0 text-[14px] leading-[17px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>댓글 {commentCount}</h2>
 
-              {commentsError && <ErrorState message={commentsError} onRetry={loadComments} />}
-              {!commentsError && comments === null && <CommentSkeleton />}
-              {!commentsError && comments !== null && comments.length === 0 && <EmptyState title="아직 댓글이 없어요" />}
-              {!commentsError && comments !== null && comments.length > 0 && (
+              {locked && (
+                <p className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-text-secondary)" }}>본인 인증 후 댓글을 볼 수 있어요.</p>
+              )}
+              {!locked && commentsError && <ErrorState message={commentsError} onRetry={loadComments} />}
+              {!locked && !commentsError && comments === null && <CommentSkeleton />}
+              {!locked && !commentsError && comments !== null && comments.length === 0 && <EmptyState title="아직 댓글이 없어요" />}
+              {!locked && !commentsError && comments !== null && comments.length > 0 && (
                 <div className="flex w-full flex-col items-start gap-[14px]">
                   {comments.map((c) => (
                     <CommentRow
@@ -425,7 +454,8 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
         </main>
       )}
 
-      {/* 댓글 입력 */}
+      {/* 댓글 입력 (보안 글은 잠금을 푼 뒤에) */}
+      {!locked && (
       <div className="flex w-full shrink-0 flex-col gap-[6px] border-0 border-t border-solid px-[16px] pt-[10px] pb-[28px]" style={{ borderColor: "var(--a-color-border)" }}>
         {replyTo && (
           <div className="flex items-center gap-[6px] text-[12px] leading-[14px]" style={{ color: "var(--a-color-text-secondary)" }}>
@@ -458,6 +488,7 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
           </button>
         </div>
       </div>
+      )}
 
       <BottomSheet open={menuOpen} title="더보기" onClose={() => setMenuOpen(false)}>
         {post?.isMine ? (
