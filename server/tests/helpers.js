@@ -10,6 +10,8 @@ const app = require("../app");
 const User = require("../models/User");
 const Post = require("../models/Post");
 const indexDefinitions = require("../db/aPlanIndexes");
+const { issueActivityToken } = require("../utils/activityToken");
+const { issueDeviceToken } = require("../utils/trustedDevice");
 
 let replSet;
 
@@ -48,8 +50,13 @@ const createUser = async (overrides = {}) => {
   return { user, token, id: String(user._id) };
 };
 
-const api = (token) => {
-  const withAuth = (req) => (token ? req.set("Authorization", `Bearer ${token}`) : req);
+const api = (token, activity, device) => {
+  const withAuth = (req) => {
+    if (token) req.set("Authorization", `Bearer ${token}`);
+    if (activity) req.set("X-Activity-Token", activity);
+    if (device) req.set("X-Device-Token", device);
+    return req;
+  };
   return {
     get: (url) => withAuth(request(app).get(url)),
     post: (url) => withAuth(request(app).post(url)),
@@ -57,6 +64,16 @@ const api = (token) => {
     patch: (url) => withAuth(request(app).patch(url)),
     delete: (url) => withAuth(request(app).delete(url)),
   };
+};
+
+// 지문·얼굴 인증까지 마친 상태의 요청 (person: createUser 결과)
+const unlocked = (person) => api(person.token, issueActivityToken(person.id).token);
+
+// 인증 기기를 등록해 둔 계정으로 만들고, 그 기기에서 보내는 요청을 돌려준다 (열람권은 만료된 상태).
+// 이 뒤로 api(person.token)은 등록되지 않은 기기 = 로그인 정보를 훔친 사람의 요청이 된다.
+const registerDevice = async (person, credentialId = `cred-${person.id}`) => {
+  await User.updateOne({ _id: person.id }, { $push: { webauthnCredentials: { credentialId } } });
+  return api(person.token, null, issueDeviceToken(person.id, credentialId));
 };
 
 // API로 글 작성 (JSON 본문 — multipart가 아니어도 같은 필드로 처리된다)
@@ -75,4 +92,4 @@ const createPost = async (token, body = {}) => {
 // 비동기(await 없이 실행되는) 알림·점수 갱신이 끝나도록 잠깐 기다린다.
 const flush = () => new Promise((r) => setTimeout(r, 150));
 
-module.exports = { setupDb, createUser, api, createPost, flush, User, Post };
+module.exports = { setupDb, createUser, api, unlocked, registerDevice, createPost, flush, User, Post };

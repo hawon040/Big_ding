@@ -7,9 +7,10 @@ const User = require("../../models/User");
 const GroupChat = require("../../models/GroupChat");
 const auth = require("../../middleware/authMiddleware");
 const { RECRUIT_BOARDS } = require("../../constants/boards");
-const { canAccessPost, getViewerContext, includesId, sameId } = require("../../utils/access");
-const { withLegacyComments } = require("../../utils/comments");
-const { toUserSummary } = require("../../utils/serializers");
+const { canAccessPost, includesId, sameId } = require("../../utils/access");
+const { requireActivityToken } = require("../../utils/activityToken");
+const { requireTrustedDevice } = require("../../utils/trustedDevice");
+const { anonymousPosts } = require("../../utils/comments");
 const { refreshPostPopularity } = require("../../utils/popularity");
 const { runInTransaction } = require("../../utils/transaction");
 const { notifySafely } = require("../../utils/notify");
@@ -22,15 +23,15 @@ const refreshScore = (postId) =>
 // 접근 가능한 글을 불러온다. 없으면 404, 권한이 없으면 403을 던진다.
 const loadPost = async (id, userId, select) => {
   if (!v.isId(id)) throw new v.HttpError(404, "게시물을 찾을 수 없습니다.");
-  const query = Post.findById(id);
-  if (select) query.select(select);
+  // select를 안 주면 응답에 본문을 실을 수 있도록 암호문까지 불러온다
+  const query = Post.findById(id).select(select || "+secureBody");
   const post = await query;
   if (!post || post.isDeleted) throw new v.HttpError(404, "게시물을 찾을 수 없습니다.");
-  if (!(await canAccessPost(post, userId))) throw new v.HttpError(403, "권한이 없습니다.");
+  if (!canAccessPost(post, userId)) throw new v.HttpError(403, "권한이 없습니다.");
   return post;
 };
 
-// ── 좋아요 / 싫어요 ──
+// ── 좋아요 / 싫어요 ── 커뮤니티는 익명이라 누가 눌렀는지는 알려주지 않고 개수만 내려준다.
 // 배열(likes)과 likeCount를 한 번의 조건부 업데이트로 함께 바꿔서 어긋나지 않게 한다.
 const setLike = async (postId, userId, on) => {
   const me = oid(userId);
@@ -138,7 +139,7 @@ const setScrap = (postId, userId, on) =>
 const scrapState = async (postId, userId) => {
   const p = await Post.findById(postId).select("scraps").lean();
   const scraps = p.scraps || [];
-  return { scraps, scrapCount: scraps.length, isScrapped: includesId(scraps, userId) };
+  return { scrapCount: scraps.length, isScrapped: includesId(scraps, userId) };
 };
 
 // POST /api/posts/:id/scrap — 토글 (기존 클라이언트 호환). 새 클라이언트는 취소에 DELETE 사용
@@ -168,47 +169,11 @@ router.delete("/:id/scrap", auth, async (req, res) => {
   }
 });
 
-// GET /api/posts/:id/likes — 좋아요 누른 사람 목록. 최근에 누른 사람이 위로 온다.
-// 개인정보(학번)는 내려주지 않고, 차단 관계인 사람은 제외한다.
-router.get("/:id/likes", auth, async (req, res) => {
-  try {
-    const post = await loadPost(req.params.id, req.user.id, "author likes isDeleted visibility");
-    const { me, excluded } = await getViewerContext(req.user.id);
-    const blocked = new Set(excluded.map(String));
-    const likerIds = post.likes.filter((id) => !blocked.has(String(id)));
-
-    const users = await User.find({ _id: { $in: likerIds }, isWithdrawn: { $ne: true } })
-      .select("nickname avatar department bio isWithdrawn")
-      .lean();
-    const byId = new Map(users.map((u) => [String(u._id), u]));
-    const following = new Set((me.following || []).map(String));
-
-    const items = [...likerIds]
-      .reverse()
-      .map((id) => byId.get(String(id)))
-      .filter(Boolean)
-      .map((u) => toUserSummary(u, { isFollowing: following.has(String(u._id)) }));
-    res.json({ items, total: items.length });
-  } catch (err) {
-    v.handleError(res, err);
-  }
-});
-
-// GET /api/posts/:id/dislikes — 싫어요 누른 사용자 목록
-router.get("/:id/dislikes", auth, async (req, res) => {
-  try {
-    const post = await loadPost(req.params.id, req.user.id);
-    await post.populate("dislikes", "nickname avatar studentId");
-    res.json(post.dislikes);
-  } catch (err) {
-    v.handleError(res, err);
-  }
-});
-
 // ── 모집 상태 (스터디·공모전) ──
-// PATCH /api/posts/:id/recruit — 작성자만. { status?: "open"|"closed", capacity?, current? }
+// PATCH /api/posts/:id/recruit — 작성자만, 지문·얼굴 인증 뒤에. { status?: "open"|"closed", capacity?, current? }
 router.patch("/:id/recruit", auth, async (req, res) => {
   try {
+    requireActivityToken(req);
     const post = await loadPost(req.params.id, req.user.id);
     if (!sameId(post.author, req.user.id)) return res.status(403).json({ message: "권한이 없습니다." });
     if (!RECRUIT_BOARDS.includes(post.board)) v.fail("모집 정보는 스터디·공모전·공강모임 게시판에서만 쓸 수 있습니다.");
@@ -236,8 +201,10 @@ router.patch("/:id/recruit", auth, async (req, res) => {
     v.handleError(res, err);
   }
 });
-// ── 모집글(스터디·공모전) 참여 / 취소 ──
+// ── 모집글(스터디·공모전·공강모임) 참여 / 취소 ──
 // 작성자는 모집 인원(recruit.current)에 처음부터 1명으로 들어 있다. 참여자는 participants에 담는다.
+// 공강모임은 참여하면 익명 채팅방(routes/groupChat.js)에도 들어가고, 취소하면 나온다.
+// 내가 쓴 글이면 거절되므로, 훔친 계정으로 눌러 보고 알아낼 수 없게 등록된 기기에서만 누를 수 있다.
 const loadRecruitPost = async (id, userId) => {
   const post = await loadPost(id, userId, "author board recruit participants isDeleted visibility");
   if (!RECRUIT_BOARDS.includes(post.board) || !post.recruit) {
@@ -251,12 +218,17 @@ const recruitState = async (postId, userId) => {
   return { recruit: p.recruit, isJoined: includesId(p.participants, userId) };
 };
 
+const syncMeetingChat = async (post, change) => {
+  if (post.board === "meeting") await GroupChat.updateOne({ post: post._id }, change);
+};
+
 // POST /api/posts/:id/recruit/join — 참여. 정원이 차면 자동으로 마감된다.
 router.post("/:id/recruit/join", auth, async (req, res) => {
   try {
+    await requireTrustedDevice(req);
     const post = await loadRecruitPost(req.params.id, req.user.id);
-    if (sameId(post.author, req.user.id)) v.fail("내가 쓴 모집글에는 참여할 수 없습니다.");
     if (includesId(post.participants, req.user.id)) v.fail("이미 참여한 모집글입니다.");
+    if (sameId(post.author, req.user.id)) v.fail("내가 쓴 모집글에는 참여할 수 없습니다.");
     if (post.recruit.status !== "open") v.fail("모집이 마감되었습니다.");
 
     const me = oid(req.user.id);
@@ -277,6 +249,7 @@ router.post("/:id/recruit/join", auth, async (req, res) => {
       { $set: { "recruit.status": "closed" } },
       { timestamps: false }
     );
+    await syncMeetingChat(post, { $addToSet: { members: me } });
     notifySafely({ recipient: post.author, sender: req.user.id, type: "join", post: post._id });
     res.json(await recruitState(post._id, req.user.id));
   } catch (err) {
@@ -287,8 +260,11 @@ router.post("/:id/recruit/join", auth, async (req, res) => {
 // DELETE /api/posts/:id/recruit/join — 참여 취소. 정원이 차서 마감된 글이면 다시 모집중으로 돌린다.
 router.delete("/:id/recruit/join", auth, async (req, res) => {
   try {
+    await requireTrustedDevice(req);
     const post = await loadRecruitPost(req.params.id, req.user.id);
+    // 공강모임 글쓴이는 participants에 들어 있지만 자기 모임에서 빠질 수는 없다
     if (!includesId(post.participants, req.user.id)) v.fail("참여하지 않은 모집글입니다.");
+    if (sameId(post.author, req.user.id)) v.fail("모임을 만든 사람은 빠질 수 없어요. 그만두려면 글을 삭제해주세요.");
 
     const me = oid(req.user.id);
     const wasFull = post.recruit.current >= post.recruit.capacity;
@@ -300,6 +276,7 @@ router.delete("/:id/recruit/join", auth, async (req, res) => {
     if (left.modifiedCount === 1 && wasFull) {
       await Post.updateOne({ _id: post._id, "recruit.status": "closed" }, { $set: { "recruit.status": "open" } }, { timestamps: false });
     }
+    await syncMeetingChat(post, { $pull: { members: me } });
     notifySafely({ recipient: post.author, sender: req.user.id, type: "leave", post: post._id });
     res.json(await recruitState(post._id, req.user.id));
   } catch (err) {
@@ -319,16 +296,16 @@ const loadMeeting = async (id, userId) => {
 // POST /api/posts/:id/join — 참여하면 모임 채팅방에도 자동 초대
 router.post("/:id/join", auth, async (req, res) => {
   try {
+    await requireTrustedDevice(req);
     const post = await loadMeeting(req.params.id, req.user.id);
     if (includesId(post.participants, req.user.id)) v.fail("이미 참여한 모임입니다.");
     if (post.maxParticipants && post.participants.length >= post.maxParticipants) v.fail("모집 인원이 모두 찼습니다.");
     post.participants.push(req.user.id);
     post.currentParticipants = post.participants.length;
     await post.save();
-    await post.populate("author", "nickname avatar");
     await GroupChat.findOneAndUpdate({ post: post._id }, { $addToSet: { members: req.user.id } });
-    notifySafely({ recipient: post.author._id, sender: req.user.id, type: "join", post: post._id });
-    res.json(await withLegacyComments(post));
+    notifySafely({ recipient: post.author, sender: req.user.id, type: "join", post: post._id });
+    res.json(await anonymousPosts(post, req.user.id));
   } catch (err) {
     v.handleError(res, err);
   }
@@ -337,15 +314,15 @@ router.post("/:id/join", auth, async (req, res) => {
 // POST /api/posts/:id/leave — 참여 취소하면 모임 채팅방에서도 나간다(방장은 취소 불가)
 router.post("/:id/leave", auth, async (req, res) => {
   try {
+    await requireTrustedDevice(req);
     const post = await loadMeeting(req.params.id, req.user.id);
     if (!includesId(post.participants, req.user.id)) v.fail("참여하지 않은 모임입니다.");
     post.participants = post.participants.filter((id) => !sameId(id, req.user.id));
     post.currentParticipants = post.participants.length;
     await post.save();
-    await post.populate("author", "nickname avatar");
     await GroupChat.findOneAndUpdate({ post: post._id }, { $pull: { members: req.user.id } });
-    notifySafely({ recipient: post.author._id, sender: req.user.id, type: "leave", post: post._id });
-    res.json(await withLegacyComments(post));
+    notifySafely({ recipient: post.author, sender: req.user.id, type: "leave", post: post._id });
+    res.json(await anonymousPosts(post, req.user.id));
   } catch (err) {
     v.handleError(res, err);
   }
@@ -370,8 +347,7 @@ router.post("/:id/poll/vote", auth, async (req, res) => {
     });
     if (!alreadyVotedThisOption) post.poll.options[optionIndex].votes.push(req.user.id);
     await post.save();
-    await post.populate("author", "nickname avatar");
-    res.json(await withLegacyComments(post));
+    res.json(await anonymousPosts(post, req.user.id));
   } catch (err) {
     v.handleError(res, err);
   }

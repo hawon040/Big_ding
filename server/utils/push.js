@@ -16,27 +16,32 @@ const MAX_BODY = 120;
 const clip = (s, n = MAX_BODY) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const dateKo = (d) => new Date(d).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" });
 
+// 내 커뮤니티 글·댓글에 온 알림. 푸시는 잠금 화면에도 뜨고 로그인만 하면 받을 수 있으므로,
+// 어느 글이 내 글인지 알 수 있는 내용(댓글 문구·글 제목·보낸 사람)은 넣지 않는다. 자세한 내용은 앱에서 인증한 뒤 보인다.
+const MY_COMMUNITY_BODY = {
+  comment: "내 커뮤니티 글에 새 댓글이 달렸어요.",
+  reply: "내 커뮤니티 댓글에 새 답글이 달렸어요.",
+  accepted: "내 커뮤니티 댓글이 채택되었어요.",
+  like: "내 커뮤니티 글에 좋아요가 달렸어요.",
+  dislike: "내 커뮤니티 글에 싫어요가 달렸어요.",
+  scrap: "내 커뮤니티 글이 스크랩되었어요.",
+  join: "내 모집글에 새 참여자가 있어요.",
+  leave: "내 모집글의 참여가 취소되었어요.",
+};
+
 // 클라이언트 알림 목록(NotificationScreen)과 같은 문구. 이름 뒤에 붙는 부분만 다르다.
-const bodyFor = (n, name, postTitle) => {
+const bodyFor = (n, name) => {
+  if (!n.feed && MY_COMMUNITY_BODY[n.type]) return MY_COMMUNITY_BODY[n.type];
   const preview = clip(n.commentContent, 40);
-  const onPost = postTitle ? ` (게시물: "${clip(postTitle, 30)}")` : "";
   switch (n.type) {
     case "follow": return `${name}님이 회원님을 팔로우하기 시작했어요.`;
-    case "join": return `${name}님이 회원님의 모임에 참여했어요.`;
-    case "leave": return `${name}님이 회원님의 모임 참여를 취소했어요.`;
-    case "comment":
-      if (n.feed) return preview ? `${name}님이 피드에 "${preview}"라는 댓글을 남겼어요.` : `${name}님이 피드에 댓글을 남겼어요.`;
-      return preview ? `${name}님이 "${preview}"라는 댓글을 남겼어요.` : `${name}님이 글에 댓글을 남겼어요.`;
-    case "reply": return preview ? `${name}님이 댓글에 "${preview}"라는 답글을 남겼어요.` : `${name}님이 댓글에 답글을 남겼어요.`;
+    case "comment": return preview ? `${name}님이 피드에 "${preview}"라는 댓글을 남겼어요.` : `${name}님이 피드에 댓글을 남겼어요.`;
     case "like": return n.actorCount > 1 ? `${name}님 외 ${n.actorCount - 1}명이 좋아요를 눌렀어요.` : `${name}님이 좋아요를 눌렀어요.`;
-    case "dislike": return `${name}님이 싫어요를 눌렀어요.`;
-    case "scrap": return `${name}님이 글을 스크랩했어요.`;
-    case "accepted": return `${name}님이 회원님의 댓글을 채택했어요.`;
     case "study_recruit": return `${name}님이 관심 분야에 맞는 모집글을 올렸어요.`;
     case "feed_tag": return n.tag ? `${name}님이 #${n.tag} 태그가 달린 피드를 올렸어요.` : `${name}님이 구독한 태그의 피드를 올렸어요.`;
-    case "adminWarning": return `관리자에게 경고를 받았어요.${onPost} 사유: ${n.message || "-"}`;
-    case "adminBan": return `계정이 ${n.until ? `${dateKo(n.until)}까지` : "영구"} 정지되었어요.${onPost} 사유: ${n.message || "-"}`;
-    case "adminCommentRestriction": return `${n.until ? `${dateKo(n.until)}까지 ` : ""}댓글 작성이 제한되었어요.${onPost} 사유: ${n.message || "-"}`;
+    case "adminWarning": return `관리자에게 경고를 받았어요. 사유: ${n.message || "-"}`;
+    case "adminBan": return `계정이 ${n.until ? `${dateKo(n.until)}까지` : "영구"} 정지되었어요. 사유: ${n.message || "-"}`;
+    case "adminCommentRestriction": return `${n.until ? `${dateKo(n.until)}까지 ` : ""}댓글 작성이 제한되었어요. 사유: ${n.message || "-"}`;
     case "reportResolved": return `신고 처리 결과가 도착했어요: ${n.message || "-"}`;
     case "inquiryResolved": return `건의사항에 답변이 도착했어요: ${n.message || "-"}`;
     default: return `${name}님과 관련된 새 알림이 있어요.`;
@@ -55,12 +60,20 @@ const sendTo = async (sub, payload) => {
   }
 };
 
+// 보낼 구독들. trustedOnly면 등록된 기기에서 구독한 것만 고른다 (등록된 기기가 없는 계정은 모두).
+// 훔친 계정으로 알림을 켜 두고 다른 계정으로 아무 글에나 댓글을 달아 보면, 푸시가 오는 글이 그 사람 글임을 알 수 있다.
+const pickSubscriptions = (user, trustedOnly) => {
+  const subs = user?.isWithdrawn ? [] : user?.pushSubscriptions || [];
+  const deviceIds = (user?.webauthnCredentials || []).map((d) => d.credentialId);
+  return trustedOnly && deviceIds.length ? subs.filter((s) => deviceIds.includes(s.credentialId)) : subs;
+};
+
 // 한 사용자에게 보낸다. data.url: 알림을 눌렀을 때 열 주소
-const sendToUser = async (userId, { title = "Big Ding", body, tag, url = "/?open=notifications" }) => {
+const sendToUser = async (userId, { title = "Big Ding", body, tag, url = "/?open=notifications", trustedOnly = false }) => {
   if (!enabled) return 0;
-  const user = await User.findById(userId).select("pushSubscriptions isWithdrawn").lean();
-  const subs = user?.pushSubscriptions || [];
-  if (!subs.length || user.isWithdrawn) return 0;
+  const user = await User.findById(userId).select("pushSubscriptions webauthnCredentials isWithdrawn").lean();
+  const subs = pickSubscriptions(user, trustedOnly);
+  if (!subs.length) return 0;
 
   const payload = JSON.stringify({ title, body, tag, url });
   const results = await Promise.all(subs.map((s) => sendTo(s, payload)));
@@ -74,21 +87,20 @@ const sendToUser = async (userId, { title = "Big Ding", body, tag, url = "/?open
 // Notification 문서(들)로 푸시를 보낸다. 실패해도 본 작업을 막지 않도록 에러는 로그만 남긴다.
 const pushNotifications = async (docs) => {
   if (!enabled || !docs?.length) return;
-  const Post = require("../models/Post");
+  const { anonymousSenders, isFromCommunity } = require("./anonymous");
   const senderIds = [...new Set(docs.map((d) => String(d.sender)).filter(Boolean))];
-  const postIds = [...new Set(docs.map((d) => d.post && String(d.post)).filter(Boolean))];
-  const [senders, posts] = await Promise.all([
+  const [senders, anonymous] = await Promise.all([
     User.find({ _id: { $in: senderIds } }).select("nickname").lean(),
-    postIds.length ? Post.find({ _id: { $in: postIds } }).select("title").lean() : [],
+    anonymousSenders(docs), // 커뮤니티 글쓴이가 보낸 알림(모집글)은 휴대폰 알림창에도 "익명 N"으로 띄운다
   ]);
   const nameOf = new Map(senders.map((u) => [String(u._id), u.nickname || "누군가"]));
-  const titleOf = new Map(posts.map((p) => [String(p._id), p.title]));
 
   await Promise.all(docs.map((n) =>
     sendToUser(n.recipient, {
-      body: bodyFor(n, nameOf.get(String(n.sender)) || "누군가", n.post && titleOf.get(String(n.post))),
+      body: bodyFor(n, anonymous.get(String(n._id)) || nameOf.get(String(n.sender)) || "누군가"),
       // 같은 tag면 기기 알림창에서 새 알림이 이전 것을 대체한다 (좋아요 묶음이 여러 줄로 쌓이지 않게)
       tag: String(n._id),
+      trustedOnly: isFromCommunity(n),
     }).catch((err) => console.error("푸시 전송 실패:", err.message))
   ));
 };
@@ -98,4 +110,4 @@ const pushNotificationsSafely = (docs) => {
   pushNotifications(docs).catch((err) => console.error("푸시 전송 실패:", err.message));
 };
 
-module.exports = { enabled, PUBLIC_KEY, sendToUser, pushNotifications, pushNotificationsSafely, bodyFor };
+module.exports = { enabled, PUBLIC_KEY, pickSubscriptions, sendToUser, pushNotifications, pushNotificationsSafely, bodyFor };

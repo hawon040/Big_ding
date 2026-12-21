@@ -27,14 +27,20 @@ services:
       # 가입용 교수별 인증번호 JSON (예: {"유진호":"4821"}). 코드에 적지 말고 대시보드에서 입력
       - key: PROFESSOR_CODES
         sync: false
-      # 학교 이메일 인증 Gmail SMTP 설정
+      # 메일 발송(가입 인증번호, 기기 등록 코드). 무료 요금제는 메일 포트(587)를 막으므로 Google Apps Script로 보낸다.
+      # 만드는 방법은 server/scripts/mailRelay.gs
+      - key: MAIL_RELAY_URL
+        sync: false
+      - key: MAIL_RELAY_SECRET
+        sync: false
+      # 학교 이메일 인증 Gmail SMTP 설정 (유료 요금제에서만 된다)
       - key: GMAIL_USER
         sync: false
       - key: GMAIL_APP_PASSWORD
         sync: false
       - key: SCHOOL_EMAIL_FROM
         sync: false
-      # 보안 글 2중 암호화 마스터 키 (선택, 대시보드에서 입력). 비우면 JWT_SECRET에서 파생한 키를 쓴다.
-      # 한 번 정하면 바꾸지 말 것. JWT_SECRET을 바꾸면 그 전에 쓴 보안 글은 열리지 않는다.
+      # 커뮤니티 글 2중 암호화 마스터 키 (대시보드에서 입력). 이 값이 있어야 새 글을 암호화해서 저장한다.
+      # 한 번 정하면 바꾸지 말 것. 바꾸거나 지우면 이 키로 암호화한 글이 열리지 않는다.
       # - key: POST_ENCRYPTION_KEY
       #   sync: false

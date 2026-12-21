@@ -6,7 +6,7 @@ const User = require("../models/User");
 const auth = require("../middleware/authMiddleware");
 const { checkAndRecordAttempt, resetAttempts } = require("../utils/codeAttemptLimiter");
 const crypto = require("crypto");
-const nodemailer = require("nodemailer");
+const { SCHOOL_EMAIL_RULE, normalizeEmail, resolveSchoolEmail, mailConfigured, sendMail } = require("../utils/schoolEmail");
 
 const SCHOOL_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SCHOOL_EMAIL_RESEND_MS = 60 * 1000;
@@ -15,14 +15,6 @@ const SCHOOL_EMAIL_SEND_LIMIT = 5;
 const schoolEmailChallenges = new Map();
 const schoolEmailSendCounts = new Map();
 
-const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
-// 학교 계정(@bu.ac.kr)이면 아이디 부분은 학번이 아니어도 된다
-const SCHOOL_EMAIL_RULE = /^[a-z0-9._%+-]+@bu\.ac\.kr$/;
-// 요청의 email을 쓰고, 없으면 예전처럼 학번@bu.ac.kr로 본다. 학교 주소가 아니면 null
-const resolveSchoolEmail = (rawEmail, studentId) => {
-  const email = rawEmail ? normalizeEmail(rawEmail) : `${studentId}@bu.ac.kr`;
-  return SCHOOL_EMAIL_RULE.test(email) ? email : null;
-};
 const hashSchoolEmailCode = (code) => crypto.createHash("sha256").update(String(code)).digest("hex");
 
 // 교수별 인증번호 (가입 시 학과 학생인지 확인). 공개 저장소에 적어두면 누구나 볼 수 있으므로
@@ -160,9 +152,7 @@ router.post("/school-email/send-code", async (req, res) => {
       return res.status(400).json({ message: "이미 인증에 사용된 학교 이메일입니다." });
     }
 
-    const gmailUser = String(process.env.GMAIL_USER || "").trim();
-    const gmailPassword = String(process.env.GMAIL_APP_PASSWORD || "").replace(/\s/g, "");
-    if (!gmailUser || !gmailPassword) {
+    if (!mailConfigured()) {
       return res.status(503).json({ message: "학교 이메일 발송 설정이 완료되지 않았어요." });
     }
 
@@ -184,17 +174,7 @@ router.post("/school-email/send-code", async (req, res) => {
     }
 
     const code = String(crypto.randomInt(100000, 1000000));
-    const transport = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 587,
-      secure: false,
-      auth: {
-        user: gmailUser,
-        pass: gmailPassword,
-      },
-    });
-    await transport.sendMail({
-      from: process.env.SCHOOL_EMAIL_FROM || `Big Ding <${gmailUser}>`,
+    await sendMail({
       to: email,
       subject: "[빅데이터 커뮤니티] 학교 이메일 인증번호",
       text: `학교 이메일 인증번호는 ${code} 입니다. 5분 안에 입력해주세요.`,
@@ -338,6 +318,12 @@ const normalizedPhone = normalizePhone(phone); // DB에는 숫자만 저장 (fin
   }
 });
 
+// 로그인 응답에 싣지 않는 값. 전화번호·학번만 알면 비밀번호를 다시 정할 수 있고(find-password), 글·댓글 수는
+// 지문·얼굴 인증을 한 뒤에만 보여준다 (routes/users/me.js).
+const PRIVATE_FIELDS = ["password", "phone", "schoolEmail", "schoolEmailVerifiedAt", "postCount", "commentCount"];
+const publicUser = (user) =>
+  Object.fromEntries(Object.entries(user.toObject()).filter(([key]) => !PRIVATE_FIELDS.includes(key)));
+
 // POST /api/auth/login
 // 학번 + 학번에 특수 번호
 router.post("/login", async (req, res) => {
@@ -375,7 +361,7 @@ router.post("/login", async (req, res) => {
 
     // 3. 토큰 발급
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "7d" });
-    res.json({ token, user: { ...user.toObject(), password: undefined }, isFirstLogin: user.isFirstLogin });
+    res.json({ token, user: publicUser(user), isFirstLogin: user.isFirstLogin });
   } catch (err) {
     res.status(500).json({ message: "서버 오류" });
   }
@@ -480,8 +466,8 @@ router.patch("/password", auth, async (req, res) => {
 // GET /api/auth/me
 router.get("/me", auth, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("-password");
-    res.json(user);
+    const user = await User.findById(req.user.id);
+    res.json(user && publicUser(user));
   } catch (err) {
     res.status(500).json({ message: "서버 오류" });
   }
@@ -501,6 +487,8 @@ router.patch("/register-complete", auth, async (req, res) => {
 
     // DB에서 유저 찾기
     const user = await User.findById(req.user.id);
+    // 가입을 마친 계정은 현재 비밀번호를 확인하는 PATCH /password로만 바꿀 수 있다
+    if (!user.isFirstLogin) return res.status(403).json({ message: "이미 가입을 마친 계정입니다." });
 
     // 이름, 교수, 비밀번호, 최초로그인 여부 업데이트
     user.nickname = name;        // 이름을 닉네임으로 저장

@@ -32,13 +32,14 @@ const loadAccessiblePost = async (postId, userId) => {
   if (!isId(String(postId))) throw new HttpError(404, "게시물을 찾을 수 없습니다.");
   const post = await Post.findById(postId);
   if (!post || post.isDeleted) throw new HttpError(404, "게시물을 찾을 수 없습니다.");
-  if (!(await canAccessPost(post, userId))) throw new HttpError(403, "권한이 없습니다.");
+  if (!canAccessPost(post, userId)) throw new HttpError(403, "권한이 없습니다.");
   return post;
 };
 
 // 댓글/대댓글 작성: 댓글 생성 + 글·작성자 댓글 수 증가를 한 트랜잭션으로 처리한다.
 // 글 작성자에게 comment, 부모 댓글 작성자에게 reply 알림 (본인·중복 제외)
-const createComment = async ({ postId, userId, content: rawContent, parentId }) => {
+// numbered: 등록된 기기에서 썼는지. 아니면 익명 번호를 붙이지 않는다 (utils/anonymous.js)
+const createComment = async ({ postId, userId, content: rawContent, parentId, numbered }) => {
   await assertCanComment(userId);
   const post = await loadAccessiblePost(postId, userId);
   const content = requireString(rawContent, "댓글", { max: COMMENT_MAX });
@@ -53,7 +54,7 @@ const createComment = async ({ postId, userId, content: rawContent, parentId }) 
 
   const comment = await runInTransaction(async (session) => {
     const [created] = await Comment.create(
-      [{ post: post._id, author: userId, content, parentId: parent?._id || null }],
+      [{ post: post._id, author: userId, content, parentId: parent?._id || null, unnumbered: numbered ? undefined : true }],
       { session }
     );
     await Post.updateOne({ _id: post._id }, { $inc: { commentCount: 1 } }, { session, timestamps: false });
@@ -92,7 +93,7 @@ const deleteComment = async ({ commentId, userId, postId }) => {
   if (isAdminDeletion) {
     const me = await User.findById(userId).select("isAdmin").lean();
     if (!me?.isAdmin) throw new HttpError(403, "권한이 없습니다.");
-  } else if (!post || !(await canAccessPost(post, userId))) {
+  } else if (!post || !canAccessPost(post, userId)) {
     throw new HttpError(403, "권한이 없습니다.");
   }
   if (comment.isAccepted) throw new HttpError(400, "채택된 댓글은 삭제할 수 없습니다.");

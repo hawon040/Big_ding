@@ -13,41 +13,20 @@ const profanityFilter = require("../../middleware/profanityFilter");
 const { uploadImage } = require("../../config/cloudinary");
 const { escapeRegex } = require("../../utils/regex");
 const { BOARD_KEYS, RECRUIT_BOARDS } = require("../../constants/boards");
-const { getViewerContext, visiblePostsFilter, canAccessPost, sameId, includesId } = require("../../utils/access");
+const { getViewerContext, visiblePostsFilter, canAccessPost, sameId } = require("../../utils/access");
 const { wantsPage, parseLimit, decodeCursor, pageBy } = require("../../utils/pagination");
-const { AUTHOR_FIELDS, cardProjection, toPostCard, toPostDetail } = require("../../utils/serializers");
-const { withLegacyComments } = require("../../utils/comments");
+const { cardProjection, toPostCard, toPostDetail } = require("../../utils/serializers");
+const { anonymousPosts } = require("../../utils/comments");
 const { refreshPostPopularity } = require("../../utils/popularity");
 const { runInTransaction } = require("../../utils/transaction");
 const { notifyStudyRecruit } = require("../../utils/notify");
 const v = require("../../utils/validate");
-const { announceCounts } = require("../../services/profileCounts");
-const { encryptSecureBody, decryptSecureBody } = require("../../utils/postCrypto");
+const { sealBody, openBody } = require("../../utils/postCrypto");
+const { hasActivityToken, requireActivityToken, requireActivityTokenOrAdmin } = require("../../utils/activityToken");
+const { isTrustedDevice } = require("../../utils/trustedDevice");
 
 const TITLE_MAX = 100;
 const CONTENT_MAX = 20000;
-
-// 일반/보안 분류. multipart로 오면 "true"/"false" 문자열이다. 없으면 undefined.
-const parseSecureFlag = (raw) => {
-  if (raw === undefined || raw === null || raw === "") return undefined;
-  if (raw === true || raw === "true") return true;
-  if (raw === false || raw === "false") return false;
-  return v.fail("일반/보안 분류 값이 올바르지 않습니다.");
-};
-
-// 보안 글이면 본문·사진을 2중 암호화해 secureBody에만 두고, 평문 필드는 비운다.
-const applyBody = (post, { content, images }, isSecure) => {
-  post.isSecure = isSecure;
-  if (isSecure) {
-    post.secureBody = encryptSecureBody(post._id, { content, images });
-    post.content = "";
-    post.images = [];
-  } else {
-    post.secureBody = undefined;
-    post.content = content;
-    post.images = images;
-  }
-};
 
 const parseRecruit = (raw, board) => {
   const recruit = v.parseJsonField(raw, "모집 정보");
@@ -74,7 +53,7 @@ router.get("/", auth, async (req, res) => {
   try {
     const ctx = await getViewerContext(req.user.id);
     const { board, search } = req.query;
-    const conditions = [visiblePostsFilter(ctx)];
+    const conditions = [visiblePostsFilter(ctx, { unlocked: hasActivityToken(req) })];
 
     if (wantsPage(req.query)) {
       if (board !== undefined && board !== "all" && !BOARD_KEYS.includes(board)) v.fail("알 수 없는 게시판입니다.");
@@ -84,7 +63,7 @@ router.get("/", auth, async (req, res) => {
         filter: { $and: conditions },
         cursor: decodeCursor(req.query.cursor),
         limit: parseLimit(req.query.limit),
-        build: (q) => q.select(cardProjection(req.user.id)).populate("author", AUTHOR_FIELDS).lean(),
+        build: (q) => q.select(cardProjection(req.user.id)).lean(),
       });
       return res.json({ items: docs.map((p) => toPostCard(p, req.user.id)), nextCursor });
     }
@@ -100,10 +79,8 @@ router.get("/", auth, async (req, res) => {
         ],
       });
     }
-    const posts = await Post.find({ $and: conditions })
-      .populate("author", "nickname avatar studentId followers")
-      .sort({ createdAt: -1 });
-    res.json(await withLegacyComments(posts));
+    const posts = await Post.find({ $and: conditions }).select("+secureBody").sort({ createdAt: -1 });
+    res.json(await anonymousPosts(posts, req.user.id));
   } catch (err) {
     v.handleError(res, err);
   }
@@ -133,16 +110,12 @@ router.post("/", auth, upload.array("images", 5), profanityFilter, async (req, r
     const tags = v.postTags(v.parseJsonField(req.body.tags, "태그"));
     const recruit = parseRecruit(req.body.recruit, board);
     const visibility = ["all", "followers", "private"].includes(req.body.visibility) ? req.body.visibility : "all";
-    const isSecure = parseSecureFlag(req.body.isSecure) ?? false;
 
     const images = req.files?.length
       ? (await Promise.all(req.files.map((file) => uploadImage(file.buffer, "posts")))).map((r) => r.secure_url)
       : [];
-    // 보안 글은 글 id를 암호문에 묶기 위해 id를 먼저 만든다.
+    // 글 id를 암호문에 묶기 위해 id를 먼저 만든다.
     const postId = new mongoose.Types.ObjectId();
-    const body = isSecure
-      ? { isSecure: true, content: "", images: [], secureBody: encryptSecureBody(postId, { content, images }) }
-      : { isSecure: false, content, images };
 
     // 기존 게시판 전용 필드는 클라이언트가 보내는 것만 명시적으로 골라 저장한다.
     // (req.body를 통째로 넘기면 likes/isBlocked 같은 필드를 조작할 수 있다)
@@ -152,13 +125,12 @@ router.post("/", auth, upload.array("images", 5), profanityFilter, async (req, r
 
     const post = await runInTransaction(async (session) => {
       const [created] = await Post.create([{
-        _id: postId, author: req.user.id, board, title, ...body, poll, tags, topics, recruit, visibility,
+        _id: postId, author: req.user.id, board, title, ...sealBody(postId, { content, images }), poll, tags, topics, recruit, visibility,
         maxParticipants, currentParticipants, rating, lectureGrade, participants,
       }], { session });
       await User.updateOne({ _id: req.user.id }, { $inc: { postCount: 1 } }, { session });
       return created;
     });
-    await post.populate("author", "nickname avatar department");
 
     // 공강모임을 만들면 작성자가 방장인 채팅방이 함께 생긴다.
     if (post.board === "meeting") {
@@ -168,10 +140,7 @@ router.post("/", auth, upload.array("images", 5), profanityFilter, async (req, r
       notifyStudyRecruit(post).catch((err) => console.error("스터디 모집 알림 실패:", err.message));
     }
 
-    announceCounts(req.user.id);
-    // 암호문(secureBody)은 응답에 싣지 않는다.
-    const { secureBody: _cipher, ...created } = post.toObject();
-    res.status(201).json({ ...created, comments: [], id: String(post._id) });
+    res.status(201).json({ ...(await anonymousPosts(post, req.user.id)), id: String(post._id) });
   } catch (err) {
     v.handleError(res, err);
   }
@@ -181,13 +150,16 @@ router.post("/", auth, upload.array("images", 5), profanityFilter, async (req, r
 router.get("/:id", auth, async (req, res) => {
   try {
     if (!v.isId(req.params.id)) return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
-    const post = await Post.findById(req.params.id).populate("author", AUTHOR_FIELDS);
-    if (!post || post.isDeleted || (post.isBlocked && !sameId(post.author?._id, req.user.id))) {
+    const unlocked = hasActivityToken(req);
+    const post = await Post.findById(req.params.id).select("+secureBody");
+    // 관리자가 숨긴 글은 글쓴이만 볼 수 있다. 인증 전에는 글쓴이인 게 드러나지 않게 글쓴이에게도 없는 글로 답한다.
+    if (!post || post.isDeleted || (post.isBlocked && !(unlocked && sameId(post.author, req.user.id)))) {
       return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
     }
-    if (!(await canAccessPost(post, req.user.id))) return res.status(403).json({ message: "권한이 없습니다." });
+    if (!canAccessPost(post, req.user.id)) return res.status(403).json({ message: "권한이 없습니다." });
 
-    if (!sameId(post.author?._id, req.user.id)) {
+    // 인증 전에는 내 글도 남의 글처럼 조회수를 올린다. 내 글만 안 오르면 그것으로 내 글인지 알 수 있다.
+    if (!unlocked || !sameId(post.author, req.user.id)) {
       const view = await PostView.updateOne(
         { post: post._id, user: req.user.id },
         { $setOnInsert: { createdAt: new Date() } },
@@ -200,30 +172,25 @@ router.get("/:id", auth, async (req, res) => {
       }
     }
 
-    const me = await User.findById(req.user.id).select("following").lean();
-    res.json(toPostDetail(post.toObject(), req.user.id, {
-      isFollowingAuthor: includesId(me?.following, post.author?._id),
-    }));
+    res.json(toPostDetail(post.toObject(), req.user.id, { unlocked, trusted: await isTrustedDevice(req) }));
   } catch (err) {
     v.handleError(res, err);
   }
 });
 
-// PATCH /api/posts/:id — 작성자만. title, content, visibility, topics, tags, poll, rating·lectureGrade(강의평가)
+// PATCH /api/posts/:id — 작성자만, 지문·얼굴 인증 뒤에. title, content, visibility, topics, tags, poll, rating·lectureGrade(강의평가)
 // multipart로 보내면 사진도 바꿀 수 있다: keepImages(JSON 배열, 남길 기존 사진 URL 순서대로) + images(새 파일).
 // 최종 사진 = 남긴 기존 사진 → 새 사진 순서(최대 5장, 0장 가능). keepImages가 없으면 사진은 그대로 둔다.
 router.patch("/:id", auth, upload.array("images", 5), profanityFilter, async (req, res) => {
   try {
+    requireActivityToken(req);
     if (!v.isId(req.params.id)) return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
     const post = await Post.findById(req.params.id).select("+secureBody");
     if (!post || post.isDeleted) return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
     if (!sameId(post.author, req.user.id)) return res.status(403).json({ message: "권한이 없습니다." });
 
-    // 본문·사진은 평문 기준으로 고친 뒤, 일반/보안 분류에 맞춰 다시 저장한다(보안 글이면 새로 암호화).
-    const plain = post.isSecure
-      ? decryptSecureBody(post._id, post.secureBody)
-      : { content: post.content, images: [...post.images] };
-    const isSecure = parseSecureFlag(req.body.isSecure) ?? !!post.isSecure;
+    // 본문·사진은 평문 기준으로 고친 뒤 다시 저장한다(암호화된 글이면 새로 암호화).
+    const plain = openBody(post);
 
     const { title, content, visibility, topics, tags } = req.body;
     if (title !== undefined) post.title = v.requireString(title, "제목", { max: TITLE_MAX });
@@ -271,19 +238,18 @@ router.patch("/:id", auth, upload.array("images", 5), profanityFilter, async (re
       const added = (await Promise.all(files.map((file) => uploadImage(file.buffer, "posts")))).map((r) => r.secure_url);
       plain.images = [...keep, ...added];
     }
-    applyBody(post, plain, isSecure);
+    post.set(sealBody(post._id, plain, { keepEncrypted: post.isSecure }));
     await post.save();
-
-    const updated = await Post.findById(post._id).populate("author", "nickname avatar studentId department");
-    res.json(await withLegacyComments(updated));
+    res.json(await anonymousPosts(post, req.user.id));
   } catch (err) {
     v.handleError(res, err);
   }
 });
 
-// DELETE /api/posts/:id — 작성자 또는 관리자. 소프트 삭제(목록·상세에서 제외)
+// DELETE /api/posts/:id — 작성자(지문·얼굴 인증 뒤에) 또는 관리자. 소프트 삭제(목록·상세에서 제외)
 router.delete("/:id", auth, async (req, res) => {
   try {
+    await requireActivityTokenOrAdmin(req);
     if (!v.isId(req.params.id)) return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
     const post = await Post.findById(req.params.id);
     if (!post || post.isDeleted) return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
@@ -298,8 +264,9 @@ router.delete("/:id", auth, async (req, res) => {
       actionType: "deletePost",
       board: post.board,
       targetAuthor: post.author,
-      // 보안 글 본문은 평문으로 남기지 않는다.
-      snapshot: { title: post.title, content: post.isSecure ? "[보안 글 — 본문은 암호화되어 기록하지 않음]" : post.content },
+      // 암호화된 본문은 평문으로 남기지 않는다. 소프트 삭제라 원문은 postId로 찾을 수 있다.
+      snapshot: { title: post.title, content: post.isSecure ? "[암호화된 글 — 본문은 기록하지 않음]" : post.content },
+      postId: post._id,
     });
     await runInTransaction(async (session) => {
       const r = await Post.updateOne(
@@ -311,7 +278,6 @@ router.delete("/:id", auth, async (req, res) => {
         await User.updateOne({ _id: post.author }, { $inc: { postCount: -1 } }, { session });
       }
     });
-    announceCounts(post.author);
     res.json({ message: "삭제되었습니다." });
   } catch (err) {
     v.handleError(res, err);

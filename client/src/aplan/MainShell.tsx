@@ -9,6 +9,7 @@ import { SearchScreen } from "@/aplan/screens/SearchScreen";
 import { MyScreen } from "@/aplan/screens/MyScreen";
 import type { FollowTab } from "@/aplan/screens/FollowListScreen";
 import { EmptyState } from "@/aplan/components/States";
+import { ActivityUnlockHost } from "@/aplan/components/ActivityUnlockHost";
 import { OnboardingScreen } from "@/aplan/screens/OnboardingScreen";
 import type { BoardKey } from "@/constants/boards";
 import type { TopicKey } from "@/constants/topics";
@@ -88,9 +89,12 @@ export function MainShell(props: MainShellProps) {
   useEffect(prefetchScreens, []);
   // 상태는 MainShellInner가 갖고 있고, 떼어낸 화면을 받는 동안에도 그대로 유지된다
   return (
-    <Suspense fallback={<ScreenFallback />}>
-      <MainShellInner {...props} />
-    </Suspense>
+    <>
+      <Suspense fallback={<ScreenFallback />}>
+        <MainShellInner {...props} />
+      </Suspense>
+      <ActivityUnlockHost />
+    </>
   );
 }
 
@@ -298,7 +302,6 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
             key={`user-${stack.length}-${top.userId}`}
             userId={top.userId}
             onBack={pop}
-            onOpenPost={openPost}
             onOpenFeed={openFeed}
             onOpenFollows={openFollows}
           />
@@ -323,7 +326,6 @@ function MainShellInner({ initialTab = "home" }: MainShellProps) {
         <PostDetailScreen
           postId={openPostId}
           onBack={() => setOpenPostId(null)}
-          onOpenUser={openUser}
           onEditPost={(id) => setWriteTarget({ mode: "edit", postId: id })}
         />
       </div>

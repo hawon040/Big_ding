@@ -1,4 +1,4 @@
-const { setupDb, createUser, api, createPost, Post } = require("./helpers");
+const { setupDb, createUser, api, unlocked, createPost, Post } = require("./helpers");
 const Feed = require("../models/Feed");
 const FeedComment = require("../models/FeedComment");
 const Notification = require("../models/Notification");
@@ -232,7 +232,7 @@ describe("커뮤니티 글 수정 (사진 포함)", () => {
     const post = await createPost(me.token);
     expect(post.images || []).toHaveLength(0);
 
-    const added = await api(me.token).patch(`/api/posts/${post._id}`)
+    const added = await unlocked(me).patch(`/api/posts/${post._id}`)
       .field("title", "바꾼 제목")
       .field("tags", JSON.stringify(["태그"]))
       .field("keepImages", JSON.stringify(["https://evil.test/x.jpg"]))
@@ -243,10 +243,10 @@ describe("커뮤니티 글 수정 (사진 포함)", () => {
     expect(saved.title).toBe("바꾼 제목");
     expect(saved.tags).toEqual(["태그"]);
 
-    await api(me.token).patch(`/api/posts/${post._id}`).send({ content: "글만 수정" });
+    await unlocked(me).patch(`/api/posts/${post._id}`).send({ content: "글만 수정" });
     expect((await Post.findById(post._id)).images).toHaveLength(1);
 
-    const removed = await api(me.token).patch(`/api/posts/${post._id}`).field("keepImages", "[]");
+    const removed = await unlocked(me).patch(`/api/posts/${post._id}`).field("keepImages", "[]");
     expect(removed.status).toBe(200);
     expect((await Post.findById(post._id)).images).toHaveLength(0);
   });

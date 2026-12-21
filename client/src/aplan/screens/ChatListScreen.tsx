@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, Users } from "lucide-react";
-import { chatApi, fromDirect, type ChatTarget, type ChatUser, type GroupChat, type ChatMessage } from "@/api/chat";
+import { ChevronLeft, ChevronRight, Lock, Users } from "lucide-react";
+import { useIsUntrustedDevice } from "@/api/activityPass";
+import { ensureActivityPass } from "@/aplan/components/ActivityUnlockHost";
+import { chatApi, fromDirect, groupTitle, type ChatTarget, type ChatUser, type GroupChat, type ChatMessage } from "@/api/chat";
 import { Avatar } from "@/aplan/components/Avatar";
 import { Badge, IconButton } from "@/aplan/components/IconButton";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
@@ -42,6 +44,11 @@ export function ChatListScreen({ myId, onBack, onOpenRoom, onCreateGroup }: Chat
   const [groups, setGroups] = useState<GroupChat[]>([]);
   const [direct, setDirect] = useState<Record<string, ChatMessage[]>>({});
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  // 등록된 기기가 아니면 서버가 공강모임 채팅방을 목록에서 뺀다 (방이 있는지도 알려주지 않으므로 항상 안내한다)
+  const untrusted = useIsUntrustedDevice();
+  const verify = async () => {
+    if (await ensureActivityPass("공강모임 채팅방은 익명이라, 내 계정에 누가 들어와도 볼 수 없게 확인된 기기에서만 보여요.")) load();
+  };
 
   const load = useCallback(async () => {
     try {
@@ -101,7 +108,7 @@ export function ChatListScreen({ myId, onBack, onOpenRoom, onCreateGroup }: Chat
       return {
         key: `g:${g._id}`,
         target: { kind: "group", chat: g },
-        title: g.name || g.members.filter((m) => m._id !== myId).map((m) => m.nickname).join(", ") || "단체 채팅",
+        title: groupTitle(g, myId),
         avatar: g.avatar,
         memberCount: g.members.length,
         preview: previewText(last),
@@ -125,6 +132,18 @@ export function ChatListScreen({ myId, onBack, onOpenRoom, onCreateGroup }: Chat
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-[20px]">
         {status === "loading" && <ListSkeleton />}
         {status === "error" && <ErrorState onRetry={() => { setStatus("loading"); load(); }} />}
+        {status === "ready" && untrusted && (
+          <button
+            type="button"
+            onClick={verify}
+            className="flex w-full shrink-0 items-center gap-[8px] border border-solid bg-transparent px-[12px] py-[10px] text-left text-[12px] leading-[16px]"
+            style={{ borderColor: "var(--a-color-border)", borderRadius: "var(--a-radius-control)", color: "var(--a-color-text-secondary)" }}
+          >
+            <Lock size={14} strokeWidth={1.8} aria-hidden />
+            <span className="min-w-px flex-1 break-keep">공강모임 채팅방은 지문·Face ID로 확인한 기기에서만 보여요</span>
+            <ChevronRight size={16} strokeWidth={1.5} aria-hidden />
+          </button>
+        )}
         {status === "ready" && rows.length === 0 && (
           <EmptyState
             title="아직 대화가 없어요"

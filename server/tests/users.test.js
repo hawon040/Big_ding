@@ -1,4 +1,4 @@
-const { setupDb, createUser, api, createPost, flush, User } = require("./helpers");
+const { setupDb, createUser, api, unlocked, createPost, flush, User } = require("./helpers");
 const Notification = require("../models/Notification");
 const Report = require("../models/Report");
 const Feed = require("../models/Feed");
@@ -15,7 +15,8 @@ describe("온보딩·내 정보·설정", () => {
     const res = await api(me.token).put("/api/users/me/interests").send({ interests: ["ml", "sql", "r"] });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ onboardingCompleted: true, interests: ["ml", "sql", "r"] });
-    expect(res.body.counts).toEqual({ posts: 0, feeds: 0, comments: 0, scraps: 0, followers: 0, following: 0 });
+    expect(res.body.counts).toEqual({ posts: null, feeds: 0, comments: null, // 글·댓글 수는 인증한 뒤에만
+      scraps: 0, followers: 0, following: 0 });
     expect(res.body.studentId).toBeDefined();
     expect(res.body.password).toBeUndefined();
     expect(res.body.phone).toBeUndefined();
@@ -93,9 +94,12 @@ describe("마이페이지 목록", () => {
     await api(me.token).post(`/api/posts/${post._id}/comments`).send({ content: "내 댓글" });
     await api(me.token).post(`/api/posts/${post._id}/scrap`);
 
-    const posts = await api(other.token).get(`/api/users/${me.id}/posts?limit=10`);
+    // 커뮤니티는 익명이라 남이 쓴 글·댓글 목록은 볼 수 없고, 본인도 지문·얼굴 인증을 해야 한다 (activityLock.test.js)
+    expect((await api(other.token).get(`/api/users/${me.id}/posts`)).status).toBe(403);
+    expect((await api(other.token).get(`/api/users/${me.id}/comments`)).status).toBe(403);
+    const posts = await unlocked(me).get(`/api/users/${me.id}/posts?limit=10`);
     expect(posts.body.items.map((p) => p.title)).toEqual(["내 글"]);
-    const comments = await api(other.token).get(`/api/users/${me.id}/comments`);
+    const comments = await unlocked(me).get(`/api/users/${me.id}/comments`);
     expect(comments.body.items[0]).toMatchObject({ content: "내 댓글", post: { title: "내 글", board: "free" } });
     expect((await api(other.token).get(`/api/users/${me.id}/scraps`)).status).toBe(403);
     const scraps = await api(me.token).get(`/api/users/${me.id}/scraps`);
@@ -106,7 +110,7 @@ describe("마이페이지 목록", () => {
     const me = await createUser();
     const priv = await createUser({ isPrivate: true, department: "통계학과", bio: "소개" });
     const profile = await api(me.token).get(`/api/users/${priv.id}`);
-    expect(profile.body).toMatchObject({ department: "AI 빅데이터 학과", bio: "소개", isMe: false, postCount: 0 });
+    expect(profile.body).toMatchObject({ department: "AI 빅데이터 학과", bio: "소개", isMe: false, postCount: null, commentCount: null });
     expect((await api(me.token).get(`/api/users/${priv.id}/posts`)).status).toBe(403);
   });
 });
@@ -120,7 +124,7 @@ describe("알림", () => {
     await api(other.token).post(`/api/users/${me.id}/follow`);
     await flush();
 
-    const list = await api(me.token).get("/api/notifications?limit=10");
+    const list = await unlocked(me).get("/api/notifications?limit=10");
     expect(list.body.items.map((n) => n.type)).toEqual(["follow", "comment"]);
     expect(list.body.items[1]).toMatchObject({ commentContent: "안녕", isRead: false, post: { board: "free" } });
     expect((await api(me.token).get("/api/notifications/unread-count")).body.count).toBe(2);
@@ -129,7 +133,7 @@ describe("알림", () => {
     expect((await api(other.token).patch(`/api/notifications/${id}/read`)).status).toBe(404);
     await api(me.token).patch(`/api/notifications/${id}/read`);
     expect((await api(me.token).get("/api/notifications/unread-count")).body.count).toBe(1);
-    await api(me.token).patch("/api/notifications/read-all");
+    await unlocked(me).patch("/api/notifications/read-all");
     expect((await api(me.token).get("/api/notifications/unread-count")).body.count).toBe(0);
     // 기존 클라이언트용 응답은 배열
     expect(Array.isArray((await api(me.token).get("/api/notifications")).body)).toBe(true);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, ChevronLeft, Flag, Heart, Lock, MoreVertical, Send } from "lucide-react";
-import { postApi, commentApi, userApi, reportApi } from "@/api/aplan";
+import { Bookmark, ChevronLeft, Flag, Heart, MoreVertical, Send } from "lucide-react";
+import { postApi, commentApi, reportApi } from "@/api/aplan";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
 import { Avatar } from "@/aplan/components/Avatar";
@@ -8,17 +8,16 @@ import { IconButton } from "@/aplan/components/IconButton";
 import { BottomSheet, SheetItem } from "@/aplan/components/BottomSheet";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
 import { StarRating } from "@/aplan/components/StarRating";
-import { UserListItem } from "@/aplan/components/UserListItem";
-import { SecureLock } from "@/aplan/components/SecureLock";
-import type { CommentNode, Poll, PostDetail, SecureBody, UserSummary } from "@/types/aplan";
+import type { CommentNode, Poll, PostDetail } from "@/types/aplan";
 import { alertDialog, confirmDialog } from "@/aplan/components/Dialog";
+import { ensureActivityPass, withTrustedDevice } from "@/aplan/components/ActivityUnlockHost";
+import { useActivityPass, useIsUntrustedDevice } from "@/api/activityPass";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 
 interface PostDetailScreenProps {
   postId: string;
   onBack: () => void;
-  onOpenUser: (id: string) => void;
   /** 글 수정 (아직 없는 화면 — 연결 전까지 더보기 메뉴에서 숨김 처리해도 됨) */
   onEditPost?: (id: string) => void;
 }
@@ -28,45 +27,37 @@ const REPORT_REASONS = ["스팸/광고", "욕설·혐오 표현", "음란물", "
 // A-09 상세 (Figma 2:524).
 // 헤더의 두 아이콘은 Figma 와이어프레임에 빈 사각형으로만 있어 공유·더보기(신고/수정/삭제)로 채웠다.
 // 액션 줄의 세 번째 아이콘(의미 불명)은 더보기 메뉴와 기능이 겹쳐 생략했다.
-export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: PostDetailScreenProps) {
+// 커뮤니티는 익명이라 지문·Face ID로 인증하기 전에는 내 글·댓글도 남의 것과 똑같이 보인다.
+// 더보기 > "내 글·댓글 관리"로 인증하면 서버가 isMine을 채워 주고 수정·삭제·채택 버튼이 나온다.
+export function PostDetailScreen({ postId, onBack, onEditPost }: PostDetailScreenProps) {
   useSwipeBack(onBack);
+  const activityToken = useActivityPass();
+  const untrusted = useIsUntrustedDevice();
   const [post, setPost] = useState<PostDetail | null>(null);
   const [postError, setPostError] = useState<string | null>(null);
   const [comments, setComments] = useState<CommentNode[] | null>(null);
   const [commentCount, setCommentCount] = useState(0);
   const [acceptedCommentId, setAcceptedCommentId] = useState<string | null>(null);
   const [commentsError, setCommentsError] = useState<string | null>(null);
-  const [followBusy, setFollowBusy] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   const [scrapBusy, setScrapBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<{ id: string; nickname: string } | null>(null);
   const [joinBusy, setJoinBusy] = useState(false);
-  const [likersOpen, setLikersOpen] = useState(false);
-  const [likers, setLikers] = useState<UserSummary[] | null>(null);
   const [viewer, setViewer] = useState<{ images: string[]; index: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  // 보안 글: 지문·Face ID로 잠금을 푼 본문. 화면을 떠나면 사라지고, 다시 열면 다시 인증해야 한다.
-  const [unlocked, setUnlocked] = useState(false);
-  const unlockedRef = useRef<SecureBody | null>(null);
-  const locked = !!post?.isSecure && !unlocked;
 
   const loadPost = () => {
     setPostError(null);
     postApi
       .get(postId)
-      .then((p) => setPost(p.isSecure && unlockedRef.current ? { ...p, ...unlockedRef.current } : p))
+      .then(setPost)
       .catch((err) => setPostError(err?.response?.data?.message || "게시물을 찾을 수 없어요."));
-  };
-  const applyUnlocked = (body: SecureBody) => {
-    unlockedRef.current = body;
-    setUnlocked(true);
-    setPost((p) => (p ? { ...p, content: body.content, images: body.images, poll: body.poll } : p));
   };
   const loadComments = () => {
     setCommentsError(null);
@@ -79,12 +70,11 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
       .catch((err) => setCommentsError(err?.response?.data?.message || null));
   };
   useEffect(() => {
-    unlockedRef.current = null;
-    setUnlocked(false);
     loadPost();
     loadComments();
+    // 인증하거나 인증이 만료되면 내 것 표시(isMine)가 바뀌므로 다시 불러온다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postId]);
+  }, [postId, activityToken]);
 
   // 투표: 다른 선택지를 누르면 옮기고, 같은 선택지를 다시 누르면 취소(서버와 같은 규칙). 낙관적 반영 후 실패하면 다시 불러온다.
   const vote = (index: number) => {
@@ -120,16 +110,6 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
       .finally(() => setScrapBusy(false));
   };
 
-  const toggleFollow = () => {
-    if (!post?.author || followBusy) return;
-    const next = !post.isFollowingAuthor;
-    setPost({ ...post, isFollowingAuthor: next });
-    setFollowBusy(true);
-    (next ? userApi.follow(post.author.id) : userApi.unfollow(post.author.id))
-      .catch(() => setPost((p) => (p ? { ...p, isFollowingAuthor: !next } : p)))
-      .finally(() => setFollowBusy(false));
-  };
-
   const submitComment = () => {
     const content = input.trim();
     if (!content || submitting) return;
@@ -144,48 +124,73 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
       .finally(() => setSubmitting(false));
   };
 
-  const saveEdit = (id: string) => {
+  // 내 글·댓글을 고치는 요청: 인증이 만료됐으면 다시 인증받고 보낸다
+  const asOwner = async (request: () => Promise<unknown>, failMessage: string) => {
+    if (!(await ensureActivityPass())) return false;
+    try {
+      await request();
+      return true;
+    } catch (err: any) {
+      alertDialog(err?.response?.data?.message || failMessage);
+      return false;
+    }
+  };
+
+  const saveEdit = async (id: string) => {
     const content = editValue.trim();
     if (!content) return;
-    commentApi.update(id, content).then(() => {
-      setEditingId(null);
-      loadComments();
-    });
+    if (!(await asOwner(() => commentApi.update(id, content), "수정하지 못했어요."))) return;
+    setEditingId(null);
+    loadComments();
   };
 
-    const removeComment = async (id: string) => {
+  const removeComment = async (id: string) => {
     if (!(await confirmDialog({ title: "댓글을 삭제할까요?", confirmText: "삭제", danger: true }))) return;
-    commentApi.remove(id).then(loadComments);
+    if (await asOwner(() => commentApi.remove(id), "삭제하지 못했어요.")) loadComments();
   };
 
-  const acceptComment = (id: string) => {
-    commentApi.accept(id).then(() => {
-      setAcceptedCommentId(id);
-      setPost((p) => (p ? { ...p, isAnswered: true } : p));
-    });
+  const acceptComment = async (id: string) => {
+    if (!(await asOwner(() => commentApi.accept(id), "채택하지 못했어요."))) return;
+    setAcceptedCommentId(id);
+    setPost((p) => (p ? { ...p, isAnswered: true } : p));
   };
 
   const removePost = async () => {
     if (!(await confirmDialog({ title: "게시물을 삭제할까요?", message: "삭제하면 되돌릴 수 없어요.", confirmText: "삭제", danger: true }))) return;
-    try {
-      await postApi.remove(postId);
-      onBack();
-    } catch (err: any) {
-      alertDialog(err?.response?.data?.message || "삭제하지 못했어요.");
-    }
+    if (await asOwner(() => postApi.remove(postId), "삭제하지 못했어요.")) onBack();
   };
-    const openLikers = () => {
-    setLikersOpen(true);
-    setLikers(null);
-    postApi.likers(postId).then((r) => setLikers(r.items)).catch(() => setLikers([]));
+
+  const manageMine = async () => {
+    setMenuOpen(false);
+    if (!(await ensureActivityPass())) return;
+    const [nextPost, tree] = await Promise.all([postApi.get(postId), commentApi.tree(postId)]).catch(() => [null, null] as const);
+    if (!nextPost || !tree) {
+      alertDialog("불러오지 못했어요. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+    setPost(nextPost);
+    setComments(tree.items);
+    if (nextPost.isMine) setMenuOpen(true);
+    else if (tree.items.some((c) => c.isMine || c.replies?.some((r) => r.isMine))) alertDialog("내 댓글 아래에 수정·삭제 버튼이 나왔어요.");
+    else alertDialog("이 글에는 내가 쓴 글이나 댓글이 없어요.");
   };
 
   const toggleJoin = async () => {
     if (!post?.recruit || joinBusy) return;
     setJoinBusy(true);
+    const send = () => (post.isJoined ? postApi.leaveRecruit(postId) : postApi.joinRecruit(postId));
     try {
-      const r = await (post.isJoined ? postApi.leaveRecruit(postId) : postApi.joinRecruit(postId));
-      setPost((p) => (p ? { ...p, recruit: r.recruit, isJoined: r.isJoined } : p));
+      const r = await withTrustedDevice(
+        send,
+        "모집글 참여는 확인된 기기에서만 할 수 있어요. 누가 내 계정으로 눌러 보고 내가 쓴 글인지 알아내지 못하게 하려는 거예요.",
+        // 인증 전에는 내 글이거나 이미 참여한 글도 "참여하기"로 보인다. 다시 불러와서 누른 뜻과 맞을 때만 보낸다
+        async () => {
+          const fresh = await postApi.get(postId);
+          setPost(fresh);
+          return fresh.isMine || fresh.isJoined !== post.isJoined ? null : send();
+        },
+      );
+      if (r) setPost((p) => (p ? { ...p, recruit: r.recruit, isJoined: r.isJoined } : p));
     } catch (err: any) {
       await alertDialog(err?.response?.data?.message || "처리하지 못했어요.");
       loadPost();
@@ -261,46 +266,17 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
             <PostSkeleton />
           ) : (
             <>
-              {/* 작성자 */}
+              {/* 작성자: 커뮤니티는 익명이라 "익명 N"만 보여주고 프로필·팔로우로 이어지지 않는다 */}
               <div className="flex w-full items-center gap-[10px]">
-                <button type="button" onClick={() => post.author && onOpenUser(post.author.id)} className="flex min-w-px flex-1 items-center gap-[10px] border-0 bg-transparent p-0 text-left">
-                  <Avatar src={post.author?.profileImage} size={40} />
-                  <span className="flex min-w-px flex-1 flex-col items-start gap-[2px] whitespace-nowrap">
-                    <span className="text-[14px] leading-[17px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
-                      {post.author?.nickname ?? "알 수 없음"}
-                    </span>
-                    <span className="text-[11px] leading-[13px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>
-                      {[post.author?.department, formatTime(post.createdAt)].filter(Boolean).join(" · ")}
-                    </span>
-                  </span>
-                </button>
-                {!post.isMine && post.author && (
-                  <button
-                    type="button"
-                    onClick={toggleFollow}
-                    className="shrink-0 border-0 px-[12px] py-[6px] text-[12px] leading-[14px] font-[500] whitespace-nowrap"
-                    style={{
-                      borderRadius: "var(--a-radius-pill)",
-                      background: post.isFollowingAuthor ? "var(--a-color-surface-muted)" : "var(--a-color-surface-inverse)",
-                      color: post.isFollowingAuthor ? "var(--a-color-icon)" : "var(--a-color-on-inverse)",
-                    }}
-                  >
-                    {post.isFollowingAuthor ? "팔로잉" : "팔로우"}
-                  </button>
-                )}
+                <Avatar size={40} />
+                <span className="flex min-w-px flex-1 flex-col items-start gap-[2px] whitespace-nowrap">
+                  <span className="text-[14px] leading-[17px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>{post.author.nickname}</span>
+                  <span className="text-[11px] leading-[13px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>{formatTime(post.createdAt)}</span>
+                </span>
               </div>
 
               {/* 제목 */}
               <h1 className="m-0 w-full text-[20px] leading-[24px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>{post.title}</h1>
-              {post.isSecure && (
-                <span
-                  className="inline-flex h-[20px] items-center gap-[4px] px-[8px] text-[11px] font-bold"
-                  style={{ borderRadius: "var(--a-radius-pill)", background: "var(--a-color-surface-muted)", color: "var(--a-color-icon)" }}
-                >
-                  <Lock size={11} strokeWidth={2} aria-hidden />
-                  보안 글{unlocked ? " · 인증됨" : ""}
-                </span>
-              )}
 
               {post.rating != null && (
                 <div className="flex items-center gap-[6px]">
@@ -352,13 +328,11 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
 
               
 
-              {/* 보안 글은 지문·Face ID 인증 전까지 본문·투표·사진 자리에 잠금 화면을 둔다 */}
-              {locked && <SecureLock postId={postId} onUnlocked={applyUnlocked} />}
               {/* 본문 (```코드``` 구간은 코드 블록으로 표시) */}
-              {!locked && post.content.trim() && <PostBody content={post.content} />}
-              {!locked && post.poll && <PollView poll={post.poll} onVote={vote} />}
+              {post.content.trim() && <PostBody content={post.content} />}
+              {post.poll && <PollView poll={post.poll} onVote={vote} />}
               {/* 첨부 이미지: 가로 썸네일 줄, 누르면 전체화면으로 확대 */}
-              {!locked && post.images.length > 0 && (
+              {post.images.length > 0 && (
                 <div className="-mx-[20px] flex w-[calc(100%+40px)] shrink-0 gap-[8px] overflow-x-auto px-[20px] [scrollbar-width:none]">
                   {post.images.map((img, i) => (
                     <button
@@ -394,14 +368,7 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
                   <button type="button" aria-label="좋아요" aria-pressed={post.isLiked} onClick={toggleLike} className="flex border-0 bg-transparent p-0">
                     <Heart size={14} strokeWidth={1.5} fill={post.isLiked ? "var(--a-color-text-primary)" : "none"} style={{ color: post.isLiked ? "var(--a-color-text-primary)" : "var(--a-color-text-secondary)" }} aria-hidden />
                   </button>
-                  <button
-                    type="button"
-                    onClick={openLikers}
-                    className="border-0 bg-transparent p-0 text-[12px] leading-[14px] font-normal"
-                    style={{ color: "var(--a-color-text-secondary)" }}
-                  >
-                    좋아요 {post.likeCount}
-                  </button>
+                  <span className="text-[12px] leading-[14px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>좋아요 {post.likeCount}</span>
                 </div>
                 <button type="button" aria-pressed={post.isScrapped} onClick={toggleScrap} className="flex items-center gap-[4px] border-0 bg-transparent p-0">
                   <Bookmark size={14} strokeWidth={1.5} fill={post.isScrapped ? "var(--a-color-text-primary)" : "none"} style={{ color: post.isScrapped ? "var(--a-color-text-primary)" : "var(--a-color-text-secondary)" }} aria-hidden />
@@ -411,16 +378,13 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
 
               <div className="h-px w-full shrink-0" style={{ background: "var(--a-color-border)" }} aria-hidden />
 
-              {/* 댓글 (보안 글은 잠금을 풀어야 보인다) */}
+              {/* 댓글 */}
               <h2 className="m-0 text-[14px] leading-[17px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>댓글 {commentCount}</h2>
 
-              {locked && (
-                <p className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-text-secondary)" }}>본인 인증 후 댓글을 볼 수 있어요.</p>
-              )}
-              {!locked && commentsError && <ErrorState message={commentsError} onRetry={loadComments} />}
-              {!locked && !commentsError && comments === null && <CommentSkeleton />}
-              {!locked && !commentsError && comments !== null && comments.length === 0 && <EmptyState title="아직 댓글이 없어요" />}
-              {!locked && !commentsError && comments !== null && comments.length > 0 && (
+              {commentsError && <ErrorState message={commentsError} onRetry={loadComments} />}
+              {!commentsError && comments === null && <CommentSkeleton />}
+              {!commentsError && comments !== null && comments.length === 0 && <EmptyState title="아직 댓글이 없어요" />}
+              {!commentsError && comments !== null && comments.length > 0 && (
                 <div className="flex w-full flex-col items-start gap-[14px]">
                   {comments.map((c) => (
                     <CommentRow
@@ -444,7 +408,6 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
                         setReplyTo({ id: cc.id, nickname: cc.author?.nickname ?? "알 수 없음" });
                         inputRef.current?.focus();
                       }}
-                      onOpenUser={onOpenUser}
                     />
                   ))}
                 </div>
@@ -454,13 +417,25 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
         </main>
       )}
 
-      {/* 댓글 입력 (보안 글은 잠금을 푼 뒤에) */}
-      {!locked && (
+      {/* 댓글 입력 */}
       <div className="flex w-full shrink-0 flex-col gap-[6px] border-0 border-t border-solid px-[16px] pt-[10px] pb-[28px]" style={{ borderColor: "var(--a-color-border)" }}>
         {replyTo && (
           <div className="flex items-center gap-[6px] text-[12px] leading-[14px]" style={{ color: "var(--a-color-text-secondary)" }}>
             <span>{replyTo.nickname}님에게 답글</span>
             <button type="button" onClick={() => setReplyTo(null)} className="border-0 bg-transparent p-0 font-bold" style={{ color: "var(--a-color-text-secondary)" }}>취소</button>
+          </div>
+        )}
+        {untrusted && (
+          <div className="flex items-center gap-[6px] text-[12px] leading-[14px]" style={{ color: "var(--a-color-text-secondary)" }}>
+            <span className="break-keep">이 기기에서 쓴 댓글은 번호 없이 '익명'으로 보여요</span>
+            <button
+              type="button"
+              onClick={() => ensureActivityPass("한 번 인증해 두면 이 기기에서 쓰는 댓글에 익명 번호가 붙어요. 누가 내 계정으로 댓글을 달아 번호를 비교하지 못하게 하려는 거예요.")}
+              className="shrink-0 border-0 bg-transparent p-0 font-bold"
+              style={{ color: "var(--a-color-text-primary)" }}
+            >
+              인증하기
+            </button>
           </div>
         )}
         <div className="flex w-full items-center gap-[10px]">
@@ -488,7 +463,6 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
           </button>
         </div>
       </div>
-      )}
 
       <BottomSheet open={menuOpen} title="더보기" onClose={() => setMenuOpen(false)}>
         {post?.isMine ? (
@@ -497,7 +471,10 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
             <SheetItem danger onClick={() => { setMenuOpen(false); removePost(); }}>삭제</SheetItem>
           </>
         ) : (
-          <SheetItem danger onClick={() => { setMenuOpen(false); setReportOpen(true); }}>신고</SheetItem>
+          <>
+            <SheetItem onClick={manageMine}>내 글·댓글 관리</SheetItem>
+            <SheetItem danger onClick={() => { setMenuOpen(false); setReportOpen(true); }}>신고</SheetItem>
+          </>
         )}
       </BottomSheet>
 
@@ -505,23 +482,6 @@ export function PostDetailScreen({ postId, onBack, onOpenUser, onEditPost }: Pos
         {REPORT_REASONS.map((reason) => (
           <SheetItem key={reason} onClick={() => submitReport(reason)}>{reason}</SheetItem>
         ))}
-      </BottomSheet>
-      
-      <BottomSheet open={likersOpen} title="좋아요" onClose={() => setLikersOpen(false)}>
-        <div className="max-h-[60vh] overflow-y-auto no-scrollbar">
-          {likers === null && <Skeleton className="h-[40px] w-full" />}
-          {likers !== null && likers.length === 0 && <EmptyState title="아직 좋아요를 누른 사람이 없어요" />}
-          {likers?.map((u) => (
-            <UserListItem
-              key={u.id}
-              user={u}
-              onOpen={(id) => {
-                setLikersOpen(false);
-                onOpenUser(id);
-              }}
-            />
-          ))}
-        </div>
       </BottomSheet>
     </div>
   );
@@ -570,12 +530,11 @@ interface CommentRowProps {
   onDelete: (id: string) => void;
   onAccept: (id: string) => void;
   onReply: (c: CommentNode) => void;
-  onOpenUser: (id: string) => void;
 }
 
 function CommentRow({
   comment, depth, canAccept, acceptedCommentId, editingId, editValue, onEditValueChange,
-  onStartEdit, onSaveEdit, onCancelEdit, onDelete, onAccept, onReply, onOpenUser,
+  onStartEdit, onSaveEdit, onCancelEdit, onDelete, onAccept, onReply,
 }: CommentRowProps) {
   const isEditing = editingId === comment.id;
   const isAccepted = comment.isAccepted || comment.id === acceptedCommentId;
@@ -583,9 +542,7 @@ function CommentRow({
   return (
     <div className="flex w-full flex-col items-start gap-[10px]" style={depth > 0 ? { paddingLeft: 38 } : undefined}>
       <div className="flex w-full items-start gap-[10px]">
-        <button type="button" onClick={() => comment.author && onOpenUser(comment.author.id)} className="shrink-0 border-0 bg-transparent p-0">
-          <Avatar src={comment.author?.profileImage} size={depth > 0 ? 24 : 28} />
-        </button>
+        <Avatar size={depth > 0 ? 24 : 28} />
         <div className="flex min-w-px flex-1 flex-col items-start gap-[4px]">
           <span className="flex items-center gap-[6px] text-[12px] leading-[14px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
             {comment.author?.nickname ?? "알 수 없음"}
@@ -598,8 +555,6 @@ function CommentRow({
 
           {comment.isDeleted ? (
             <p className="m-0 text-[13px] leading-[16px] italic" style={{ color: "var(--a-color-text-secondary)" }}>삭제된 댓글이에요</p>
-          ) : comment.isHidden ? (
-            <p className="m-0 text-[13px] leading-[16px] italic" style={{ color: "var(--a-color-text-secondary)" }}>숨겨진 댓글이에요</p>
           ) : isEditing ? (
             <div className="flex w-full flex-col gap-[6px]">
               <input
@@ -652,7 +607,6 @@ function CommentRow({
           onDelete={onDelete}
           onAccept={onAccept}
           onReply={onReply}
-          onOpenUser={onOpenUser}
         />
       ))}
     </div>

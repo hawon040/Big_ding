@@ -8,7 +8,8 @@ import { Toggle } from "@/aplan/components/Toggle";
 import { ScreenHeader, StatusBadge, formatDate } from "@/aplan/components/ScreenHeader";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
 import type { AdminReportTarget, AdminUser, InquiryItem, ReportItem, SanctionItem, SanctionType } from "@/types/aplan";
-import { confirmDialog } from "@/aplan/components/Dialog";
+import { alertDialog, confirmDialog } from "@/aplan/components/Dialog";
+import { withTrustedDevice } from "@/aplan/components/ActivityUnlockHost";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 
@@ -209,6 +210,7 @@ function InquiriesTab() {
 }
 
 // ── 회원 ──
+const DEVICE_ADMIN = "회원의 인증 기기는 확인된 기기에서만 관리할 수 있어요. 관리자 계정이 털려도 잠금을 풀지 못하게 하려는 거예요.";
 function UsersTab() {
   const [q, setQ] = useState("");
   const [users, setUsers] = useState<AdminUser[] | null>(null);
@@ -224,6 +226,33 @@ function UsersTab() {
   const toggleEvent = (u: AdminUser, v: boolean) => {
     setUsers((prev) => prev?.map((x) => (x._id === u._id ? { ...x, canPostEvents: v } : x)) ?? null);
     adminApi.setEventAdmin(u._id, v).catch((err) => { setError(errMsg(err, "변경하지 못했어요.")); search(q); });
+  };
+
+  // 등록한 휴대폰을 잃어버린 회원의 "내 커뮤니티 글" 잠금을 풀 수 있게 인증 기기를 지운다
+  const resetDevices = async (u: AdminUser) => {
+    const ok = await confirmDialog({
+      title: `${u.nickname}님의 인증 기기를 초기화할까요?`,
+      message: "등록된 기기가 모두 지워지고, 회원이 비밀번호와 학교 이메일 코드로 다시 등록해야 해요. 계정을 훔친 사람의 요청일 수 있으니 직접 만나거나 통화해서 본인인지 먼저 확인해주세요.",
+      confirmText: "초기화",
+      danger: true,
+    });
+    if (!ok) return;
+    withTrustedDevice(() => adminApi.resetUnlockDevices(u._id), DEVICE_ADMIN)
+      .then((r) => r && alertDialog("인증 기기를 초기화했어요."))
+      .catch((err) => setError(errMsg(err, "초기화하지 못했어요.")));
+  };
+
+  // 학교 이메일로 등록 코드를 받지 못하는 회원에게 알려줄 코드
+  const issueCode = async (u: AdminUser) => {
+    const ok = await confirmDialog({
+      title: `${u.nickname}님의 기기 등록 코드를 만들까요?`,
+      message: "이 코드가 있으면 그 계정의 인증 기기를 등록할 수 있어요. 계정을 훔친 사람의 요청일 수 있으니 직접 만나거나 통화해서 본인인지 먼저 확인해주세요.",
+      confirmText: "만들기",
+    });
+    if (!ok) return;
+    withTrustedDevice(() => adminApi.issueUnlockCode(u._id), DEVICE_ADMIN)
+      .then((r) => r && alertDialog(r.code, `${u.nickname}님 본인에게만 알려주세요. 30분 안에 한 번 쓸 수 있어요.`))
+      .catch((err) => alertDialog(errMsg(err, "코드를 만들지 못했어요.")));
   };
 
   const status = (u: AdminUser) => {
@@ -247,10 +276,16 @@ function UsersTab() {
             <StatusBadge done={status(u) === "정상"}>{status(u)}</StatusBadge>
           </div>
           <span className="text-[12px] leading-[14px]" style={muted}>경고 {u.warningCount}회 · 차단 {u.banCount}회{u.isAdmin ? " · 관리자" : ""}</span>
+          {!u.isWithdrawn && (
+            <div className="flex items-center gap-[10px]">
+              {!u.isAdmin && <SmallButton danger onClick={() => setSanctionFor({ userId: u._id, nickname: u.nickname })}>제재</SmallButton>}
+              <SmallButton onClick={() => resetDevices(u)}>인증 기기 초기화</SmallButton>
+              <SmallButton onClick={() => issueCode(u)}>기기 등록 코드</SmallButton>
+            </div>
+          )}
           {!u.isWithdrawn && !u.isAdmin && (
             <div className="flex items-center gap-[10px]">
-              <SmallButton danger onClick={() => setSanctionFor({ userId: u._id, nickname: u.nickname })}>제재</SmallButton>
-              <span className="min-w-px flex-1 text-right text-[12px] leading-[14px]" style={muted}>행사공지 작성</span>
+              <span className="min-w-px flex-1 text-[12px] leading-[14px]" style={muted}>행사공지 작성</span>
               <Toggle label={`${u.nickname} 행사공지 작성 권한`} checked={u.canPostEvents} onChange={(v) => toggleEvent(u, v)} />
             </div>
           )}

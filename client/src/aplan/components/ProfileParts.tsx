@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { Copy } from "lucide-react";
+import { Copy, Lock } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import type { FeedItem, PostCard } from "@/types/aplan";
 import { CompactPostRow } from "./CompactPostRow";
@@ -12,7 +12,8 @@ export type ProfileTab = "feeds" | "posts";
 
 export interface ProfileStat {
   label: string;
-  value: number | undefined;
+  /** 아직 불러오지 않았으면 undefined, 인증해야 볼 수 있으면 null */
+  value: number | null | undefined;
   /** 있으면 눌러서 이동할 수 있다 (팔로워·팔로잉 목록) */
   onClick?: () => void;
 }
@@ -29,6 +30,10 @@ export function ProfileStats({ stats }: { stats: ProfileStat[] }) {
           <>
             {s.value === undefined ? (
               <Skeleton className="h-[22px] w-[24px]" />
+            ) : s.value === null ? (
+              <span className="flex h-[22px] items-center" role="img" aria-label="잠김">
+                <Lock size={16} strokeWidth={1.8} style={{ color: "var(--a-color-text-secondary)" }} aria-hidden />
+              </span>
             ) : (
               <span className="text-[18px] leading-[22px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>{s.value}</span>
             )}

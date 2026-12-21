@@ -19,7 +19,9 @@ export interface GroupChat {
   post?: { _id: string; title: string; board: string } | null;
   name?: string;
   avatar?: string;
-  host: ChatUser;
+  /** 공강모임 채팅방: 멤버가 "익명 N"으로만 보이고 방장도 알려주지 않는다 (나만 실제 id) */
+  isAnonymous?: boolean;
+  host?: ChatUser;
   members: ChatUser[];
   lastMessage?: RawGroupMessage | null;
 }
@@ -62,6 +64,10 @@ export interface ChatMessage {
 
 /** 열려 있는 대화방의 대상: 1:1 상대 또는 단체 채팅방 */
 export type ChatTarget = { kind: "direct"; user: ChatUser } | { kind: "group"; chat: GroupChat };
+
+/** 채팅방 이름: 직접 정한 이름 → 모집글 제목 → 나를 뺀 멤버 이름 */
+export const groupTitle = (g: GroupChat, myId: string) =>
+  g.name || g.post?.title || g.members.filter((m) => m._id !== myId).map((m) => m.nickname).join(", ") || "단체 채팅";
 
 export const targetKey = (t: ChatTarget) => (t.kind === "direct" ? `d:${t.user._id}` : `g:${t.chat._id}`);
 

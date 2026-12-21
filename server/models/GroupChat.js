@@ -16,6 +16,14 @@ const groupChatSchema = new mongoose.Schema({
 
   // 채팅방 멤버 목록
   members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+
+  // 공강모임 채팅방에서 쓰는 익명 번호 (utils/chatRooms.js). 나간 사람의 번호도 남겨 예전 메시지에 계속 쓴다.
+  // 번호와 사용자를 잇는 값이라 응답에 섞여 나가지 않도록 기본 조회에서 뺀다.
+  aliases: {
+    type: [{ _id: false, user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, number: Number }],
+    default: undefined,
+    select: false,
+  },
 }, { timestamps: true });
 
 // 내 채팅방 목록 조회(members + updatedAt 정렬)에 쓰인다.

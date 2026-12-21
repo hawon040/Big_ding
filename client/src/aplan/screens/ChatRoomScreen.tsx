@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ArrowDown, ChevronLeft, Heart, ImagePlus, MoreVertical, Send } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import {
-  chatApi, fromDirect, fromGroup, type ChatMessage, type ChatTarget, type GroupChat, type RawGroupMessage,
+  chatApi, fromDirect, fromGroup, groupTitle, type ChatMessage, type ChatTarget, type GroupChat, type RawGroupMessage,
 } from "@/api/chat";
 import { Avatar } from "@/aplan/components/Avatar";
 import { IconButton } from "@/aplan/components/IconButton";
@@ -13,6 +13,7 @@ import { ErrorState } from "@/aplan/components/States";
 import { ImageViewer } from "@/aplan/components/ImageViewer";
 import { useChatSocket } from "@/aplan/hooks/useChatSocket";
 import { alertDialog, confirmDialog } from "@/aplan/components/Dialog";
+import { ensureActivityPass } from "@/aplan/components/ActivityUnlockHost";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 
@@ -228,6 +229,8 @@ export function ChatRoomScreen({ myId, target, onBack, onOpenUser, onInvite }: C
 
   const deleteRoom = async () => {
     setSheet(null);
+    // 익명 방은 방장(=모집글을 쓴 사람)이 누구인지 드러나지 않게, 누가 누르든 먼저 본인 인증을 받는다
+    if (anonymous && !(await ensureActivityPass())) return;
         if (!(await confirmDialog({ title: "채팅방을 삭제할까요?", message: "모든 멤버의 대화 내용이 사라져요.", confirmText: "삭제", danger: true }))) return;
     if (await run(() => chatApi.deleteGroup(roomId), "삭제하지 못했어요.")) onBack();
   };
@@ -245,10 +248,9 @@ export function ChatRoomScreen({ myId, target, onBack, onOpenUser, onInvite }: C
   };
 
   const members = chat?.members ?? [];
-  const isHost = !!chat && chat.host._id === myId;
-  const title = peer
-    ? peer.nickname
-    : chat?.name || members.filter((m) => m._id !== myId).map((m) => m.nickname).join(", ") || "단체 채팅";
+  const anonymous = !!chat?.isAnonymous;
+  const isHost = !!chat && chat.host?._id === myId;
+  const title = peer ? peer.nickname : chat ? groupTitle(chat, myId) : "단체 채팅";
   const blocked = (!isGroup && theyLeft) || gone;
   const lastMineId = [...messages].reverse().find((m) => m.mine)?.id;
 
@@ -300,7 +302,7 @@ export function ChatRoomScreen({ myId, target, onBack, onOpenUser, onInvite }: C
                     showAvatar={!m.mine && clusterStart}
                     revealed={revealed === m.id}
                     readLabel={!isGroup && m.mine && m.id === lastMineId && m.read}
-                    onOpenUser={() => m.sender && onOpenUser(m.sender._id)}
+                    onOpenUser={() => m.sender && !anonymous && onOpenUser(m.sender._id)}
                     onToggleTime={() => setRevealed((r) => (r === m.id ? null : m.id))}
                     onLike={() => toggleLike(m)}
                     onImage={() => m.image && setViewing({ src: m.image, fromGallery: false })}
@@ -371,11 +373,13 @@ export function ChatRoomScreen({ myId, target, onBack, onOpenUser, onInvite }: C
             <SheetItem onClick={() => setSheet("members")}>멤버 보기</SheetItem>
             <SheetItem onClick={() => { setRenameValue(chat?.name ?? ""); setSheet("rename"); }}>채팅방 이름 바꾸기</SheetItem>
             <SheetItem onClick={() => avatarFileRef.current?.click()}>채팅방 사진 바꾸기</SheetItem>
-            <SheetItem onClick={() => { setSheet(null); chat && onInvite(chat); }}>친구 초대</SheetItem>
+            {!anonymous && <SheetItem onClick={() => { setSheet(null); chat && onInvite(chat); }}>친구 초대</SheetItem>}
           </>
         )}
         <SheetItem danger onClick={leave}>{isGroup ? "채팅방 나가기" : "대화 삭제"}</SheetItem>
-        {isGroup && isHost && <SheetItem danger onClick={deleteRoom}>채팅방 삭제 (모두에게서)</SheetItem>}
+        {isGroup && (isHost || anonymous) && (
+          <SheetItem danger onClick={deleteRoom}>{anonymous ? "채팅방 삭제 (방장만)" : "채팅방 삭제 (모두에게서)"}</SheetItem>
+        )}
       </BottomSheet>
       <input ref={avatarFileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; changeAvatar(f); }} />
 
@@ -397,12 +401,12 @@ export function ChatRoomScreen({ myId, target, onBack, onOpenUser, onInvite }: C
             <li key={u._id}>
               <button
                 type="button"
-                onClick={() => { setSheet(null); if (u._id !== myId) onOpenUser(u._id); }}
+                onClick={() => { setSheet(null); if (u._id !== myId && !anonymous) onOpenUser(u._id); }}
                 className="flex w-full items-center gap-[12px] border-0 bg-transparent py-[10px] px-0 text-left"
               >
                 <Avatar src={u.avatar} size={36} />
                 <span className="text-[14px] leading-[17px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>{u.nickname}</span>
-                {u._id === chat?.host._id && <span className="text-[11px] leading-[13px]" style={{ color: "var(--a-color-text-secondary)" }}>방장</span>}
+                {u._id === chat?.host?._id && <span className="text-[11px] leading-[13px]" style={{ color: "var(--a-color-text-secondary)" }}>방장</span>}
                 {u._id === myId && <span className="text-[11px] leading-[13px]" style={{ color: "var(--a-color-text-secondary)" }}>나</span>}
               </button>
             </li>

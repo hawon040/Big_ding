@@ -22,7 +22,8 @@ const resolveSocketUrl = (raw: string): string => {
 
 const SOCKET_URL = resolveSocketUrl(import.meta.env.VITE_SOCKET_URL || "http://localhost:5000");
 
-export const useSocket = (token: string | null) => {
+// deviceToken: 등록된 기기 증표. 있어야 공강모임(익명) 채팅 이벤트를 받는다
+export const useSocket = (token: string | null, deviceToken: string | null) => {
   const [socket, setSocket] = useState<Socket | null>(null);
 
   useEffect(() => {
@@ -36,7 +37,7 @@ export const useSocket = (token: string | null) => {
     let cancelled = false;
     import("socket.io-client").then(({ io }) => {
       if (cancelled) return;
-      instance = io(SOCKET_URL, { auth: { token } });
+      instance = io(SOCKET_URL, { auth: { token, deviceToken } });
       setSocket(instance);
     });
 
@@ -45,7 +46,7 @@ export const useSocket = (token: string | null) => {
       instance?.disconnect();
       setSocket(null);
     };
-  }, [token]);
+  }, [token, deviceToken]);
 
   return socket;
 };

@@ -4,6 +4,7 @@ const router = express.Router();
 const User = require("../models/User");
 const auth = require("../middleware/authMiddleware");
 const push = require("../utils/push");
+const { deviceTrust } = require("../utils/trustedDevice");
 const { handleError } = require("../utils/validate");
 
 const MAX_DEVICES = 10;
@@ -24,7 +25,13 @@ router.post("/subscribe", auth, async (req, res) => {
   try {
     const sub = req.body;
     if (!isValidSub(sub)) return res.status(400).json({ message: "잘못된 구독 정보입니다." });
-    const entry = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, createdAt: new Date() };
+    const { credentialId } = await deviceTrust(req);
+    const entry = {
+      endpoint: sub.endpoint,
+      keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+      ...(credentialId ? { credentialId } : {}),
+      createdAt: new Date(),
+    };
 
     // 같은 기기로 다른 계정에 로그인했던 경우, 이전 계정 알림이 오지 않도록 먼저 모두에게서 뺀다.
     await User.updateMany({ "pushSubscriptions.endpoint": sub.endpoint }, { $pull: { pushSubscriptions: { endpoint: sub.endpoint } } });

@@ -4,17 +4,17 @@ const router = express.Router();
 const auth = require("../../middleware/authMiddleware");
 const profanityFilter = require("../../middleware/profanityFilter");
 const Post = require("../../models/Post");
-const { getViewerContext } = require("../../utils/access");
 const { buildCommentTree, legacyCommentsOf } = require("../../utils/comments");
 const { loadAccessiblePost, createComment, deleteComment } = require("../../services/commentService");
+const { hasActivityToken, requireActivityTokenOrAdmin } = require("../../utils/activityToken");
+const { isTrustedDevice } = require("../../utils/trustedDevice");
 const v = require("../../utils/validate");
 
 // GET /api/posts/:id/comments — 댓글 + 대댓글 트리, 채택 댓글이 맨 위
 router.get("/:id/comments", auth, async (req, res) => {
   try {
     const post = await loadAccessiblePost(req.params.id, req.user.id);
-    const { excluded } = await getViewerContext(req.user.id);
-    const items = await buildCommentTree(post._id, req.user.id, excluded);
+    const items = await buildCommentTree(post, req.user.id, { unlocked: hasActivityToken(req) });
     res.json({
       items,
       commentCount: post.commentCount,
@@ -34,8 +34,9 @@ router.post("/:id/comments", auth, profanityFilter, async (req, res) => {
       userId: req.user.id,
       content: req.body.content,
       parentId: req.body.parentId ?? req.body.parentComment,
+      numbered: await isTrustedDevice(req),
     });
-    res.json(await legacyCommentsOf(post._id));
+    res.json(await legacyCommentsOf(post));
   } catch (err) {
     v.handleError(res, err);
   }
@@ -44,11 +45,13 @@ router.post("/:id/comments", auth, profanityFilter, async (req, res) => {
 // DELETE /api/posts/:id/comments/:commentId — 기존 경로. DELETE /api/comments/:id와 같은 동작
 router.delete("/:id/comments/:commentId", auth, async (req, res) => {
   try {
-    if (!v.isId(req.params.id) || !(await Post.exists({ _id: req.params.id }))) {
+    await requireActivityTokenOrAdmin(req);
+    const post = v.isId(req.params.id) && (await Post.findById(req.params.id).select("author").lean());
+    if (!post) {
       return res.status(404).json({ message: "게시물을 찾을 수 없습니다." });
     }
     await deleteComment({ commentId: req.params.commentId, userId: req.user.id, postId: req.params.id });
-    res.json(await legacyCommentsOf(req.params.id));
+    res.json(await legacyCommentsOf(post));
   } catch (err) {
     v.handleError(res, err);
   }

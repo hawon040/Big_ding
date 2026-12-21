@@ -1,7 +1,10 @@
-import { ChevronLeft } from "lucide-react";
+import { useState } from "react";
+import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import { Avatar } from "@/aplan/components/Avatar";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
 import { useInfiniteList } from "@/aplan/hooks/useInfiniteList";
+import { ensureActivityPass } from "@/aplan/components/ActivityUnlockHost";
+import { useActivityPass } from "@/api/activityPass";
 import { notificationApi } from "@/api/aplan";
 import { formatTime } from "@/utils";
 import type { NotificationItem, NotificationType } from "@/types/aplan";
@@ -19,9 +22,19 @@ const ADMIN_TYPES: NotificationType[] = ["adminWarning", "adminBan", "adminComme
 
 // 알림 (Figma에 없는 신규 화면 — Figma의 A-08은 설정 화면이다. A안 톤으로 새로 구성).
 // 유형별 문구는 기존 앱(app/components/CommunityScreen.tsx 알림 패널)의 표현을 A안 말투("~해요")로 옮겼다.
+// 내 커뮤니티 글·댓글에 온 알림은 어떤 익명 글이 내 글인지 드러내므로, 지문·Face ID로 인증해야 보인다.
 export function NotificationScreen({ onBack, onOpenPost, onOpenFeed, onOpenUser }: NotificationScreenProps) {
   useSwipeBack(onBack);
-  const list = useInfiniteList((cursor) => notificationApi.list(cursor), []);
+  const activityToken = useActivityPass();
+  const [locked, setLocked] = useState<{ unread: number | null } | null>(null);
+  const list = useInfiniteList(
+    (cursor) =>
+      notificationApi.list(cursor).then((page) => {
+        setLocked(page.locked);
+        return page;
+      }),
+    [activityToken],
+  );
 
   const markAllRead = () => {
     list.setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -33,7 +46,7 @@ export function NotificationScreen({ onBack, onOpenPost, onOpenFeed, onOpenUser 
       list.setItems((prev) => prev.map((it) => (it.id === n.id ? { ...it, isRead: true } : it)));
       notificationApi.read(n.id).catch(() => {});
     }
-    if (n.type === "follow" && n.actor) onOpenUser(n.actor.id);
+    if (n.type === "follow" && n.actor?.id) onOpenUser(n.actor.id);
     else if (n.feedId) onOpenFeed(n.feedId);
     else if (n.post) onOpenPost(n.post.id);
   };
@@ -60,6 +73,27 @@ export function NotificationScreen({ onBack, onOpenPost, onOpenFeed, onOpenUser 
       <main className="flex min-h-0 w-full flex-1 flex-col items-start overflow-y-auto px-[20px] py-[4px] pb-[24px]">
         {list.status === "loading" && <ListSkeleton />}
         {list.status === "error" && <ErrorState message={list.error ?? undefined} onRetry={list.reload} />}
+        {list.status === "ready" && locked && (
+          <button
+            type="button"
+            onClick={() => ensureActivityPass()}
+            className="mb-[4px] flex w-full items-center gap-[10px] border border-solid px-[8px] py-[10px] text-left"
+            style={{ borderRadius: "var(--a-radius-card)", borderColor: "var(--a-color-border)", background: "transparent" }}
+          >
+            <span className="flex size-[40px] shrink-0 items-center justify-center rounded-full" style={{ background: "var(--a-color-surface-inverse)" }} aria-hidden>
+              <Lock size={18} strokeWidth={1.8} style={{ color: "var(--a-color-on-inverse)" }} />
+            </span>
+            <span className="flex min-w-px flex-1 flex-col items-start gap-[4px]">
+              <strong className="text-[13px] leading-[16px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
+                {locked.unread === null ? "커뮤니티 알림" : `내 커뮤니티 글 알림${locked.unread > 0 ? ` ${locked.unread}개` : ""}`}
+              </strong>
+              <span className="text-[11px] leading-[13px] font-normal" style={{ color: "var(--a-color-text-secondary)" }}>
+                지문·Face ID로 인증하면 보여요
+              </span>
+            </span>
+            <ChevronRight size={18} strokeWidth={1.5} style={{ color: "var(--a-color-text-secondary)" }} aria-hidden />
+          </button>
+        )}
         {list.status === "ready" && list.items.length === 0 && <EmptyState title="아직 알림이 없어요" />}
         {list.status === "ready" && list.items.map((n) => <NotificationRow key={n.id} n={n} onOpen={() => openNotification(n)} />)}
         {list.loadingMore && <ListSkeleton count={1} />}

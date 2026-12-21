@@ -1,5 +1,6 @@
 import axios from "axios";
 import { alertDialog } from "@/aplan/components/Dialog";
+import { getActivityToken, getDeviceToken } from "./activityPass";
 
 // .env에 박혀있는 값(보통 http://localhost:5000/api)을 그대로 쓰면, 개발자 본인 PC에서만
 // 정상 동작하고 다른 사람의 휴대폰/PC에서 접속했을 때는 "localhost"가 그 사람 자신의 기기를
@@ -60,6 +61,10 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  const activityToken = getActivityToken();
+  if (activityToken) config.headers["X-Activity-Token"] = activityToken;
+  const deviceToken = token && getDeviceToken();
+  if (deviceToken) config.headers["X-Device-Token"] = deviceToken;
   return config;
 });
 

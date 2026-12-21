@@ -9,7 +9,6 @@ const isAdmin = require("../middleware/adminMiddleware");
 const Comment = require("../models/Comment");
 const Feed = require("../models/Feed");
 const { withLegacyComments } = require("../utils/comments");
-const { decryptSecureBody } = require("../utils/postCrypto");
 const v = require("../utils/validate");
 const { maybeCleanupResolvedReports, notExpiredFilter } = require("../utils/reportCleanup");
 
@@ -71,21 +70,8 @@ router.get("/", auth, isAdmin, async (req, res) => {
   }
 });
 
-// 신고 처리용 게시물 보기. 보안 글은 관리자가 신고 내용을 확인할 수 있도록 복호화해서 보여주고, 암호문은 내려주지 않는다.
-const reportedPostView = async (post) => {
-  const { secureBody, ...view } = await withLegacyComments(post);
-  if (post.isSecure) {
-    try {
-      Object.assign(view, decryptSecureBody(post._id, secureBody));
-    } catch (err) {
-      console.error("보안 글 복호화 실패:", err.message);
-      view.content = "[보안 글 본문을 복호화하지 못했습니다]";
-    }
-  }
-  return view;
-};
-
 // GET /api/reports/:id/target - 신고 대상(게시물/댓글/피드/유저) 바로 조회 (관리자 전용)
+// 커뮤니티는 익명이지만 제재하려면 누가 썼는지 알아야 하므로 관리자에게는 실제 작성자를 보여준다.
 router.get("/:id/target", auth, isAdmin, async (req, res) => {
   try {
     const report = await Report.findById(req.params.id);
@@ -94,7 +80,7 @@ router.get("/:id/target", auth, isAdmin, async (req, res) => {
     if (report.targetType === "post") {
       const post = await Post.findById(report.targetId).select("+secureBody").populate("author", "nickname avatar studentId");
       if (!post) return res.status(404).json({ message: "게시물을 찾을 수 없습니다. 삭제되었을 수 있습니다." });
-      return res.json({ targetType: "post", post: await reportedPostView(post) });
+      return res.json({ targetType: "post", post: await withLegacyComments(post) });
     }
 
     if (report.targetType === "comment") {
@@ -104,7 +90,7 @@ router.get("/:id/target", auth, isAdmin, async (req, res) => {
         ? await Post.findById(comment.post).select("+secureBody").populate("author", "nickname avatar studentId")
         : await Post.findOne({ "comments._id": report.targetId }).select("+secureBody").populate("author", "nickname avatar studentId");
       if (!post) return res.status(404).json({ message: "댓글을 찾을 수 없습니다. 삭제되었을 수 있습니다." });
-      return res.json({ targetType: "comment", post: await reportedPostView(post), targetCommentId: report.targetId });
+      return res.json({ targetType: "comment", post: await withLegacyComments(post), targetCommentId: report.targetId });
     }
 
     if (report.targetType === "feed") {

@@ -1,10 +1,11 @@
 // A안 화면용 API 호출. 공통 axios 인스턴스(토큰 첨부·401 처리)를 그대로 쓴다.
+import type { ActivityPass } from "./activityPass";
 import api from "./index";
 import type { BoardKey } from "@/constants/boards";
 import type { TopicKey } from "@/constants/topics";
 import type {
   AdminReportTarget, AdminUser, AuthorSummary, BlockedUser, CommentTree, InquiryItem, ReportItem, SanctionItem, SanctionType, FeedComment, FeedItem, StoryItem, StoryText, StoryTrayItem, Me, MyComment, NotificationItem, Page, PostCard, PostDetail, RecentSearch,
-  SecureBody, TagResult, TopicChipItem, TrendingKeyword, UserProfile, UserSummary,
+  TagResult, TopicChipItem, TrendingKeyword, UserProfile, UserSummary,
 } from "@/types/aplan";
 
 const PAGE_SIZE = 20;
@@ -95,25 +96,6 @@ export interface PostInput {
   /** 전공 강의평가 */
   rating?: number;
   lectureGrade?: string;
-  /** 보안 글: 본문·사진을 암호화해 저장하고 볼 때 지문·Face ID 인증이 필요하다 */
-  isSecure?: boolean;
-}
-
-/** 웹/PWA 생체인증(WebAuthn)에 쓸 일회용 챌린지 */
-export interface UnlockOptions {
-  unlock: { challenge: string; token: string; credentialIds: string[] };
-  register: { challenge: string; token: string; user: { id: string; name: string; displayName: string } };
-}
-export type UnlockProof =
-  | { method: "native" }
-  | { method: "webauthn"; token: string; credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string };
-export interface CredentialRegistration {
-  token: string;
-  id: string;
-  clientDataJSON: string;
-  authenticatorData: string;
-  publicKey: string;
-  publicKeyAlgorithm: number;
 }
 
 const toFormData = (input: PostInput) => {
@@ -127,7 +109,6 @@ const toFormData = (input: PostInput) => {
   if (input.poll) form.append("poll", JSON.stringify(input.poll));
   if (input.rating !== undefined) form.append("rating", String(input.rating));
   if (input.lectureGrade) form.append("lectureGrade", input.lectureGrade);
-  if (input.isSecure !== undefined) form.append("isSecure", String(input.isSecure));
   input.images?.forEach((file) => form.append("images", file));
   return form;
 };
@@ -141,7 +122,7 @@ export const postApi = {
   /** images를 넘기면 사진도 바꾼다: keep(남길 기존 사진 URL, 순서대로) 뒤에 files(새 사진)가 붙는다 */
   update: (
     id: string,
-    data: Partial<Pick<PostInput, "title" | "content" | "topics" | "tags" | "isSecure">> & {
+    data: Partial<Pick<PostInput, "title" | "content" | "topics" | "tags">> & {
       /** null이면 투표 삭제, 값이 있으면 추가·수정, 없으면 그대로 */
       poll?: { question: string; options: string[] } | null;
       /** 강의평가 별점 (0.5~5)·교과군 */
@@ -159,7 +140,6 @@ export const postApi = {
     if (data.poll !== undefined) form.append("poll", JSON.stringify(data.poll));
     if (data.rating !== undefined) form.append("rating", String(data.rating));
     if (data.lectureGrade !== undefined) form.append("lectureGrade", data.lectureGrade);
-    if (data.isSecure !== undefined) form.append("isSecure", String(data.isSecure));
     form.append("keepImages", JSON.stringify(images.keep));
     images.files.forEach((file) => form.append("images", file));
     return api.patch(`/posts/${id}`, form).then((r) => r.data);
@@ -176,15 +156,7 @@ export const postApi = {
     api.post<RecruitResult>(`/posts/${id}/recruit/join`).then((r) => r.data),
   leaveRecruit: (id: string) =>
     api.delete<RecruitResult>(`/posts/${id}/recruit/join`).then((r) => r.data),
-  likers: (id: string) =>
-    api.get<{ items: UserSummary[]; total: number }>(`/posts/${id}/likes`).then((r) => r.data),
-  // 보안 글 잠금 해제 (utils/secureUnlock.ts)
-  unlockOptions: (id: string) => api.get<UnlockOptions>(`/posts/${id}/unlock/options`).then((r) => r.data),
-  unlock: (id: string, proof: UnlockProof) => api.post<SecureBody>(`/posts/${id}/unlock`, proof).then((r) => r.data),
-  registerCredential: (data: CredentialRegistration) =>
-    api.post<{ credentialId: string }>("/posts/secure/credentials", data).then((r) => r.data),
 };
-
 
 // ── 댓글 ──
 export const commentApi = {
@@ -211,9 +183,50 @@ export const searchApi = {
   trending: () => api.get<{ items: TrendingKeyword[]; computedAt: string }>("/search/trending").then((r) => r.data),
 };
 
+// ── 내 커뮤니티 글 잠금 (지문·Face ID, hooks/useActivityUnlock.ts) ── 받은 열람권은 api/activityPass.ts에 둔다
+export interface DeviceRegistration {
+  challenge: string;
+  token: string;
+  user: { id: string; name: string; displayName: string };
+}
+export interface UnlockOptions {
+  unlock: { challenge: string; token: string; credentialIds: string[] };
+  /** 휴대폰 앱으로 등록한 기기 */
+  appDeviceIds: string[];
+  /** 등록된 기기가 하나도 없음 (비밀번호와 학교 이메일 코드를 확인하고 첫 기기로 등록한다) */
+  needsFirstDevice: boolean;
+  /** 이 기기가 등록된 기기인지. 등록된 기기가 하나도 없는 계정은 어느 기기나 true */
+  isTrustedDevice: boolean;
+}
+export type UnlockProof =
+  | { method: "native"; credentialId: string; secret: string }
+  | { method: "webauthn"; token: string; credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string };
+export type NewDevice =
+  | { method: "native"; token: string; id: string; secret: string }
+  | {
+      method: "webauthn"; token: string; id: string; clientDataJSON: string; authenticatorData: string;
+      publicKey: string; publicKeyAlgorithm: number;
+    };
+
+export const activityApi = {
+  options: () => api.get<UnlockOptions>("/users/me/unlock/options").then((r) => r.data),
+  unlock: (proof: UnlockProof) => api.post<ActivityPass>("/users/me/unlock", proof).then((r) => r.data),
+  /** 첫 기기: 비밀번호를 확인하면 학교 이메일로 등록 코드가 간다. sentTo: 보낸 주소(일부 가림), 보내지 못했으면 null */
+  requestFirstDeviceCode: (password: string) =>
+    api.post<{ sentTo: string | null }>("/users/me/unlock/devices/first", { password }).then((r) => r.data),
+  registerDevice: (device: NewDevice) => api.post<ActivityPass>("/users/me/unlock/devices", device).then((r) => r.data),
+  /** 다른 기기를 추가할 때 그 기기에 입력할 6자리 코드 */
+  createDeviceCode: () =>
+    api.post<{ code: string; expiresIn: number }>("/users/me/unlock/devices/code").then((r) => r.data),
+  /** 등록 코드(학교 이메일·관리자·등록된 기기에서 받은 6자리)를 내고 등록용 챌린지를 받는다 */
+  redeemDeviceCode: (code: string) =>
+    api.post<{ register: DeviceRegistration }>("/users/me/unlock/devices/redeem", { code }).then((r) => r.data),
+};
+
 // ── 사용자 ──
 export const userApi = {
   profile: (id: string) => api.get<UserProfile>(`/users/${id}`).then((r) => r.data),
+  /** 내가 쓴 커뮤니티 글·댓글: 본인만, 지문·Face ID로 받은 열람권이 있어야 한다 */
   posts: (id: string, cursor?: string | null) =>
     api.get<Page<PostCard>>(`/users/${id}/posts`, { params: pageParams(cursor) }).then((r) => r.data),
   feeds: (id: string, cursor?: string | null) =>
@@ -235,8 +248,9 @@ export const userApi = {
 
 // ── 알림 ──
 export const notificationApi = {
+  /** locked: 지문·Face ID 인증 전이라 빠진 커뮤니티 알림의 안 읽은 개수(등록된 기기가 아니면 unread가 null). 인증했으면 locked가 null */
   list: (cursor?: string | null) =>
-    api.get<Page<NotificationItem>>("/notifications", { params: pageParams(cursor) }).then((r) => r.data),
+    api.get<Page<NotificationItem> & { locked: { unread: number | null } | null }>("/notifications", { params: pageParams(cursor) }).then((r) => r.data),
   unreadCount: () => api.get<{ count: number }>("/notifications/unread-count").then((r) => r.data.count),
   read: (id: string) => api.patch(`/notifications/${id}/read`),
   readAll: () => api.patch("/notifications/read-all"),
@@ -288,5 +302,10 @@ export const adminApi = {
   },
   sanctions: () => api.get<SanctionItem[]>("/admin/sanctions").then((r) => r.data),
   liftSanction: (id: string) => api.patch(`/admin/sanctions/${id}/lift`),
+  /** 지문·Face ID 인증 기기 초기화 (등록한 휴대폰을 잃어버린 회원용) */
+  resetUnlockDevices: (userId: string) => api.delete(`/admin/users/${userId}/unlock-devices`),
+  /** 학교 이메일로 코드를 받지 못하는 회원의 첫 인증 기기 등록 코드 (30분) */
+  issueUnlockCode: (userId: string) =>
+    api.post<{ code: string; expiresIn: number }>(`/admin/users/${userId}/unlock-code`).then((r) => r.data),
   setEventAdmin: (userId: string, canPostEvents: boolean) => api.patch(`/admin/users/${userId}/event-admin`, { canPostEvents }),
 };

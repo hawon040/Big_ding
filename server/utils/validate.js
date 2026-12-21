@@ -14,9 +14,11 @@ const fail = (message) => {
 // 권한 없음(403)·없음(404)·충돌(409) 등을 서비스 함수에서 던질 때 사용
 class HttpError extends Error {
   name = "HttpError";
-  constructor(status, message) {
+  // code: 클라이언트가 문구 대신 보고 다르게 처리할 때만 넣는다
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -73,7 +75,7 @@ const handleError = (res, err) => {
   if (err?.name === "InputValidationError" || err?.name === "BadCursorError") {
     return res.status(400).json({ message: err.message });
   }
-  if (err?.name === "HttpError") return res.status(err.status).json({ message: err.message });
+  if (err?.name === "HttpError") return res.status(err.status).json({ message: err.message, code: err.code });
   if (err?.name === "ValidationError" || err?.name === "CastError") {
     return res.status(400).json({ message: "입력값이 올바르지 않습니다." });
   }

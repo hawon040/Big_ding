@@ -8,6 +8,8 @@ const commentSchema = new mongoose.Schema({
   content: { type: String, required: true },
   // 답글이면 최상위 댓글의 _id (대댓글은 1단계까지만 허용)
   parentId: { type: mongoose.Schema.Types.ObjectId, ref: "Comment", default: null },
+  // 등록된 기기가 아닌 곳에서 쓴 댓글이면 true. 익명 번호 없이 "익명"으로만 보여준다 (utils/anonymous.js)
+  unnumbered: { type: Boolean },
   // Q&A 채택 여부
   isAccepted: { type: Boolean, default: false },
   // 소프트 삭제: "삭제된 댓글입니다"로 표시하고 달린 대댓글은 유지한다.

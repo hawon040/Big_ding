@@ -92,7 +92,7 @@ router.get("/", auth, async (req, res) => {
         filter: { $and: [visiblePostsFilter(ctx), match] },
         cursor,
         limit,
-        build: (query) => query.select(cardProjection(req.user.id)).populate("author", AUTHOR_FIELDS).lean(),
+        build: (query) => query.select(cardProjection(req.user.id)).lean(),
       });
       return res.json({ items: docs.map((p) => toPostCard(p, req.user.id)), nextCursor });
     }

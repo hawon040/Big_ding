@@ -106,19 +106,23 @@ const userSchema = new mongoose.Schema({
         p256dh: { type: String, required: true },
         auth: { type: String, required: true },
       },
+      // 구독한 기기의 인증 기기 id. 등록된 기기에서 구독했을 때만 있고, 커뮤니티 알림은 이 기기로만 보낸다 (utils/push.js)
+      credentialId: { type: String },
       createdAt: { type: Date, default: Date.now },
     }],
     select: false,
     default: [],
   },
-  // 보안 글 열람용 생체인증 기기 키 (웹/PWA의 WebAuthn 패스키, utils/webauthn.js).
-  // 공개키만 저장하고 개인키는 휴대폰 보안 칩을 떠나지 않는다. 기본 조회에서는 뺀다.
+  // "내가 쓴 글"을 여는 지문·얼굴 인증 기기 (routes/users/unlock.js). 기본 조회에서는 뺀다.
+  //  - 웹/PWA: WebAuthn 공개키만 저장한다. 개인키는 휴대폰 보안 칩을 떠나지 않는다.
+  //  - 휴대폰 앱: 앱에 저장된 무작위 비밀값의 해시(secretHash)만 저장한다.
   webauthnCredentials: {
     type: [{
       _id: false,
       credentialId: { type: String, required: true },
-      publicKey: { type: String, required: true }, // SPKI DER (base64url)
-      alg: { type: Number, required: true },        // COSE 알고리즘 (-7 ES256, -257 RS256, -8 EdDSA)
+      publicKey: { type: String }, // SPKI DER (base64url)
+      alg: { type: Number },       // COSE 알고리즘 (-7 ES256, -257 RS256, -8 EdDSA)
+      secretHash: { type: String }, // 휴대폰 앱 기기만
       signCount: { type: Number, default: 0 },
       createdAt: { type: Date, default: Date.now },
       lastUsedAt: { type: Date },

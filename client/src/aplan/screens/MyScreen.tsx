@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Settings } from "lucide-react";
-import { meApi, userApi } from "@/api/aplan";
+import { activityApi, meApi, userApi } from "@/api/aplan";
+import { ActivityLock } from "@/aplan/components/ActivityLock";
 import { Avatar } from "@/aplan/components/Avatar";
 import { ImageViewer } from "@/aplan/components/ImageViewer";
+import { alertDialog } from "@/aplan/components/Dialog";
 import { IconButton } from "@/aplan/components/IconButton";
 import { FeedGrid, PostRows, ProfileStats, UnderlineTabs, type ProfileTab } from "@/aplan/components/ProfileParts";
 import { ErrorState, Skeleton } from "@/aplan/components/States";
+import { useActivityPass } from "@/api/activityPass";
 import { useInfiniteList } from "@/aplan/hooks/useInfiniteList";
 import { useProfileCountsLive } from "@/aplan/hooks/useProfileCountsLive";
 import { TOPIC_MAP, type TopicKey } from "@/constants/topics";
@@ -30,6 +33,7 @@ const TABS: { key: ProfileTab; label: string }[] = [
 
 // A-07 마이페이지 (Figma 2:400).
 // 프로필 요약 + 숫자(피드글·게시글·팔로워·팔로잉, 실시간) + 관심 기술 + 내 피드글·내 커뮤니티 글 탭.
+// 커뮤니티는 익명이라 "내 커뮤니티 글"은 지문·Face ID로 인증해야 열린다 (ActivityLock).
 export function MyScreen({ onOpenPost, onOpenFeed, onEditProfile, onOpenSettings, onOpenFollows, onEditInterests }: MyScreenProps) {
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
@@ -48,16 +52,29 @@ export function MyScreen({ onOpenPost, onOpenFeed, onEditProfile, onOpenSettings
     (cursor) => (tab === "feeds" && me ? userApi.feeds(me.id, cursor) : Promise.resolve(empty)),
     [tab, me?.id],
   );
+  const activityToken = useActivityPass();
   const posts = useInfiniteList(
-    (cursor) => (tab === "posts" && me ? userApi.posts(me.id, cursor) : Promise.resolve(empty)),
-    [tab, me?.id],
+    (cursor) => (tab === "posts" && me && activityToken ? userApi.posts(me.id, cursor) : Promise.resolve(empty)),
+    [tab, me?.id, activityToken],
   );
+  const addDevice = () => {
+    activityApi.createDeviceCode()
+      .then(({ code }) => alertDialog(code, "추가할 기기에서 로그인한 뒤 마이페이지 > 내 커뮤니티 글에 5분 안에 이 코드를 입력하세요. 다른 사람에게 알려주면 내가 쓴 글을 볼 수 있어요."))
+      .catch((err) => alertDialog(err?.response?.data?.message || "코드를 만들지 못했어요."));
+  };
 
-  // 누가 나를 팔로우/언팔로우하거나 다른 기기에서 글을 올리면 숫자만 조용히 새로 고친다 (스켈레톤 없이)
+  // 누가 나를 팔로우/언팔로우하거나 다른 기기에서 피드를 올리면 숫자만 조용히 새로 고친다 (스켈레톤 없이)
   const refreshCounts = useCallback(() => {
     meApi.get().then((next) => setMe((prev) => (prev ? { ...prev, counts: next.counts } : next))).catch(() => {});
   }, []);
   useProfileCountsLive(refreshCounts);
+  // 게시글 수는 인증한 동안에만 보인다
+  const knownToken = useRef(activityToken);
+  useEffect(() => {
+    if (knownToken.current === activityToken) return;
+    knownToken.current = activityToken;
+    refreshCounts();
+  }, [activityToken, refreshCounts]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -163,7 +180,20 @@ export function MyScreen({ onOpenPost, onOpenFeed, onEditProfile, onOpenSettings
 
             <div className="flex w-full flex-1 flex-col items-start gap-[4px]">
               {tab === "feeds" && <FeedGrid list={feeds} emptyTitle="올린 피드가 없어요" onOpen={onOpenFeed} />}
-              {tab === "posts" && <PostRows list={posts} emptyTitle="작성한 커뮤니티 글이 없어요" onOpen={onOpenPost} />}
+              {tab === "posts" && me && !activityToken && (
+                <ActivityLock
+                  title="내 커뮤니티 글은 잠겨 있어요"
+                  description="커뮤니티 글은 익명이에요. 내가 쓴 글 목록은 지문·Face ID로 본인 확인을 해야 보여요."
+                />
+              )}
+              {tab === "posts" && activityToken && (
+                <>
+                  <button type="button" onClick={addDevice} className="self-end border-0 bg-transparent p-0 text-[12px] leading-[14px]" style={{ color: "var(--a-color-text-secondary)" }}>
+                    다른 기기 추가
+                  </button>
+                  <PostRows list={posts} emptyTitle="작성한 커뮤니티 글이 없어요" onOpen={onOpenPost} />
+                </>
+              )}
             </div>
           </>
         )}

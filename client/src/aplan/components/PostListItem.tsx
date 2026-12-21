@@ -1,4 +1,3 @@
-import { Lock } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
 import { BOARDS } from "@/constants/boards";
@@ -14,11 +13,11 @@ interface PostListItemProps {
 const boardLabel = (key: string) => BOARDS.find((b) => b.key === key)?.label ?? key;
 
 // 커뮤니티 목록 아이템 (Figma 2:278): 위아래 12, 왼쪽 글 + 오른쪽 68px 썸네일(간격 12).
-// [게시판] 11px Bold #666 / 제목 15px Medium 최대 2줄 / "닉네임 · 시간 · 댓글 N · 조회 N" 11px #999
+// [게시판] 11px Bold #666 / 제목 15px Medium 최대 2줄 / "익명 N · 시간 · 댓글 N · 조회 N" 11px #999
 // 썸네일(2:277)은 사진이 없으면 숨긴다. 모집·채택 배지는 게시판 라벨 줄(13px) 안에 넣었다.
 export function PostListItem({ post, onOpen, highlight }: PostListItemProps) {
   const meta = [
-    post.author?.nickname ?? "알 수 없음",
+    post.author.nickname,
     formatTime(post.createdAt),
     `댓글 ${post.commentCount}`,
     `조회 ${post.viewCount}`,
@@ -36,7 +35,6 @@ export function PostListItem({ post, onOpen, highlight }: PostListItemProps) {
           <StatusBadges post={post} />
         </span>
         <span className="line-clamp-2 w-full text-[15px] leading-[18px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>
-          {post.isSecure && <Lock size={13} strokeWidth={2} aria-label="보안 글" className="mr-[4px] inline-block align-[-1px]" />}
           <Highlighted text={post.title} query={highlight} />
         </span>
         <span className="text-[11px] leading-[13px] font-normal whitespace-nowrap" style={{ color: "var(--a-color-text-secondary)" }}>

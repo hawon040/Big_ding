@@ -1,4 +1,4 @@
-const { setupDb, createUser, api, createPost, flush, User, Post } = require("./helpers");
+const { setupDb, createUser, api, unlocked, createPost, flush, User, Post } = require("./helpers");
 const Notification = require("../models/Notification");
 
 setupDb();
@@ -94,33 +94,35 @@ describe("GET /api/posts", () => {
     expect(res.body[0].comments[0].author.nickname).toBeDefined();
   });
 
-  test("차단한 사용자와 삭제된 글은 목록에서 빠진다", async () => {
+  test("삭제된 글은 빠지고, 차단해도 목록은 바뀌지 않는다 (사라진 글로 글쓴이를 알 수 있다)", async () => {
     const a = await createUser();
     const b = await createUser();
     await createPost(b.token, { title: "B의 글" });
     const mine = await createPost(a.token, { title: "지울 글" });
-    await api(a.token).delete(`/api/posts/${mine._id}`);
+    await unlocked(a).delete(`/api/posts/${mine._id}`);
     await api(a.token).post(`/api/users/${b.id}/block`);
-    const res = await api(a.token).get("/api/posts?limit=20");
-    expect(res.body.items).toHaveLength(0);
-    // 차단당한 쪽에서도 보이지 않는다
-    const other = await api(b.token).get("/api/posts?limit=20");
-    expect(other.body.items.map((p) => p.title)).toEqual(["B의 글"]);
+    for (const p of [a, b]) {
+      const res = await api(p.token).get("/api/posts?limit=20");
+      expect(res.body.items.map((x) => x.title)).toEqual(["B의 글"]);
+    }
   });
 });
 
 describe("GET /api/posts/:id", () => {
-  test("조회수는 사용자별 하루 1회, 작성자 본인은 증가 안 함", async () => {
+  test("조회수는 사용자별 하루 1회. 내 글도 똑같이 오르고, 인증한 뒤에는 내 글은 오르지 않는다", async () => {
     const author = await createUser();
     const reader = await createUser();
     const post = await createPost(author.token);
-    await api(author.token).get(`/api/posts/${post._id}`);
+    // 인증했으면 이미 내 글인 것을 아는 상태라 올리지 않는다
+    expect((await unlocked(author).get(`/api/posts/${post._id}`)).body.viewCount).toBe(0);
     const first = await api(reader.token).get(`/api/posts/${post._id}`);
     expect(first.status).toBe(200);
     expect(first.body.viewCount).toBe(1);
     const again = await api(reader.token).get(`/api/posts/${post._id}`);
     expect(again.body.viewCount).toBe(1);
-    expect(again.body).toMatchObject({ isMine: false, content: "본문", isFollowingAuthor: false });
+    // 인증 전에 내 글만 안 오르면 내 글인 것이 드러난다
+    expect((await api(author.token).get(`/api/posts/${post._id}`)).body.viewCount).toBe(2);
+    expect(again.body).toMatchObject({ isMine: false, content: "본문" });
   });
 
   test("나만 보기 글은 403, 삭제된 글·잘못된 id는 404", async () => {
@@ -128,7 +130,7 @@ describe("GET /api/posts/:id", () => {
     const other = await createUser();
     const priv = await createPost(author.token, { visibility: "private" });
     expect((await api(other.token).get(`/api/posts/${priv._id}`)).status).toBe(403);
-    await api(author.token).delete(`/api/posts/${priv._id}`);
+    await unlocked(author).delete(`/api/posts/${priv._id}`);
     expect((await api(author.token).get(`/api/posts/${priv._id}`)).status).toBe(404);
     expect((await api(author.token).get("/api/posts/not-an-id")).status).toBe(404);
   });
@@ -139,18 +141,18 @@ describe("PATCH / DELETE /api/posts/:id", () => {
     const author = await createUser();
     const other = await createUser();
     const post = await createPost(author.token);
-    expect((await api(other.token).patch(`/api/posts/${post._id}`).send({ title: "x" })).status).toBe(403);
-    expect((await api(other.token).delete(`/api/posts/${post._id}`)).status).toBe(403);
-    const res = await api(author.token).patch(`/api/posts/${post._id}`).send({ title: "수정", topics: ["sql"] });
+    expect((await unlocked(other).patch(`/api/posts/${post._id}`).send({ title: "x" })).status).toBe(403);
+    expect((await unlocked(other).delete(`/api/posts/${post._id}`)).status).toBe(403);
+    const res = await unlocked(author).patch(`/api/posts/${post._id}`).send({ title: "수정", topics: ["sql"] });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ title: "수정", topics: ["sql"] });
-    expect((await api(author.token).patch(`/api/posts/${post._id}`).send({ topics: [] })).status).toBe(400);
+    expect((await unlocked(author).patch(`/api/posts/${post._id}`).send({ topics: [] })).status).toBe(400);
   });
 
   test("삭제는 소프트 삭제이고 작성자 postCount 감소", async () => {
     const author = await createUser();
     const post = await createPost(author.token);
-    expect((await api(author.token).delete(`/api/posts/${post._id}`)).status).toBe(200);
+    expect((await unlocked(author).delete(`/api/posts/${post._id}`)).status).toBe(200);
     const doc = await Post.findById(post._id);
     expect(doc.isDeleted).toBe(true);
     expect((await User.findById(author.id)).postCount).toBe(0);
@@ -220,17 +222,17 @@ describe("좋아요·스크랩", () => {
     const post = await createPost(author.token);
     const url = `/api/posts/${post._id}`;
 
-    expect((await api(author.token).patch(url).send({ poll: { question: "점심?", options: ["밥", "면"] } })).status).toBe(200);
+    expect((await unlocked(author).patch(url).send({ poll: { question: "점심?", options: ["밥", "면"] } })).status).toBe(200);
     await api(voter.token).post(`${url}/poll/vote`).send({ optionIndex: 0 });
 
-    await api(author.token).patch(url).send({ poll: { question: "점심 메뉴?", options: ["밥", "빵", "국"] } });
+    await unlocked(author).patch(url).send({ poll: { question: "점심 메뉴?", options: ["밥", "빵", "국"] } });
     let detail = (await api(author.token).get(url)).body;
     expect(detail.poll.question).toBe("점심 메뉴?");
     expect(detail.poll.options.map((o) => [o.text, o.count])).toEqual([["밥", 1], ["빵", 0], ["국", 0]]);
 
-    expect((await api(author.token).patch(url).send({ poll: { question: "q", options: ["하나"] } })).status).toBe(400);
+    expect((await unlocked(author).patch(url).send({ poll: { question: "q", options: ["하나"] } })).status).toBe(400);
 
-    expect((await api(author.token).patch(url).send({ poll: null })).status).toBe(200);
+    expect((await unlocked(author).patch(url).send({ poll: null })).status).toBe(200);
     detail = (await api(author.token).get(url)).body;
     expect(detail.poll).toBeNull();
   });
@@ -239,16 +241,16 @@ describe("좋아요·스크랩", () => {
     const author = await createUser();
     const lecture = await createPost(author.token, { board: "lecture", rating: "3", content: "가".repeat(30) });
     const url = `/api/posts/${lecture._id}`;
-    expect((await api(author.token).patch(url).send({ rating: 4.5 })).status).toBe(200);
+    expect((await unlocked(author).patch(url).send({ rating: 4.5 })).status).toBe(200);
     expect((await api(author.token).get(url)).body.rating).toBe(4.5);
-    expect((await api(author.token).patch(url).send({ rating: 6 })).status).toBe(400);
-    expect((await api(author.token).patch(url).send({ rating: 2.3 })).status).toBe(400);
+    expect((await unlocked(author).patch(url).send({ rating: 6 })).status).toBe(400);
+    expect((await unlocked(author).patch(url).send({ rating: 2.3 })).status).toBe(400);
     const free = await createPost(author.token);
-    expect((await api(author.token).patch(`/api/posts/${free._id}`).send({ rating: 3 })).status).toBe(400);
-    expect((await api(author.token).patch(`/api/posts/${free._id}`).send({ lectureGrade: "기초교과군" })).status).toBe(400);
+    expect((await unlocked(author).patch(`/api/posts/${free._id}`).send({ rating: 3 })).status).toBe(400);
+    expect((await unlocked(author).patch(`/api/posts/${free._id}`).send({ lectureGrade: "기초교과군" })).status).toBe(400);
 
     // 교과군·강의명(제목)·교수(태그)도 함께 바꿀 수 있다
-    const changed = await api(author.token).patch(url).send({ lectureGrade: "심화교과군", title: "인공지능", tags: ["심화교과군", "홍진근"] });
+    const changed = await unlocked(author).patch(url).send({ lectureGrade: "심화교과군", title: "인공지능", tags: ["심화교과군", "홍진근"] });
     expect(changed.status).toBe(200);
     const detail = (await api(author.token).get(url)).body;
     expect(detail).toMatchObject({ lectureGrade: "심화교과군", title: "인공지능", tags: ["심화교과군", "홍진근"] });
@@ -268,12 +270,12 @@ describe("PATCH /api/posts/:id/recruit", () => {
     const author = await createUser();
     const other = await createUser();
     const post = await createPost(author.token, { board: "study", recruit: JSON.stringify({ capacity: 4 }) });
-    expect((await api(other.token).patch(`/api/posts/${post._id}/recruit`).send({ status: "closed" })).status).toBe(403);
-    expect((await api(author.token).patch(`/api/posts/${post._id}/recruit`).send({ current: 5 })).status).toBe(400);
-    const res = await api(author.token).patch(`/api/posts/${post._id}/recruit`).send({ status: "closed", current: 4 });
+    expect((await unlocked(other).patch(`/api/posts/${post._id}/recruit`).send({ status: "closed" })).status).toBe(403);
+    expect((await unlocked(author).patch(`/api/posts/${post._id}/recruit`).send({ current: 5 })).status).toBe(400);
+    const res = await unlocked(author).patch(`/api/posts/${post._id}/recruit`).send({ status: "closed", current: 4 });
     expect(res.body.recruit).toEqual({ status: "closed", capacity: 4, current: 4 });
     const free = await createPost(author.token);
-    expect((await api(author.token).patch(`/api/posts/${free._id}/recruit`).send({ status: "closed" })).status).toBe(400);
+    expect((await unlocked(author).patch(`/api/posts/${free._id}/recruit`).send({ status: "closed" })).status).toBe(400);
   });
 
   test("스터디 모집글은 관심 주제가 겹치는 사용자에게 알림 (설정 끈 사람 제외)", async () => {

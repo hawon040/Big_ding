@@ -14,6 +14,7 @@ import { applyTheme } from "@/aplan/theme";
 import type { Me } from "@/types/aplan";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
+import { clearDeviceToken } from "@/api/activityPass";
 import { disablePush, enablePush, getPushStatus, needsInstallForPush, sendTestPush, unsubscribePushOnLogout, type PushStatus } from "@/utils/webPush";
 
 interface SettingsScreenProps {
@@ -53,6 +54,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const logout = async () => {
     // 이 기기로 로그아웃한 계정의 알림이 계속 오지 않도록 푸시 구독을 먼저 끊는다 (토큰이 있어야 서버에서 지울 수 있다)
     await unsubscribePushOnLogout();
+    clearDeviceToken();
     localStorage.removeItem("token");
     window.location.reload();
   };
@@ -240,6 +242,7 @@ function WithdrawSheet({ open, onClose }: { open: boolean; onClose: () => void }
     setError(null);
     meApi.withdraw(password)
       .then(() => {
+        clearDeviceToken();
         localStorage.removeItem("token");
         window.location.reload();
       })

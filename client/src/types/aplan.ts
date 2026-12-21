@@ -15,6 +15,11 @@ export interface AuthorSummary {
   isWithdrawn: boolean;
 }
 
+/** 커뮤니티 글·댓글 작성자. 서버가 "익명 N" 이름만 내려준다 (server/utils/anonymous.js) */
+export interface AnonymousAuthor {
+  nickname: string;
+}
+
 export interface Recruit {
   status: "open" | "closed";
   capacity: number;
@@ -28,7 +33,7 @@ export interface PostCard {
   contentPreview: string;
   thumbnail: string | null;
   imageCount: number;
-  author: AuthorSummary | null;
+  author: AnonymousAuthor;
   topics: TopicKey[];
   tags: string[];
   createdAt: string;
@@ -43,8 +48,6 @@ export interface PostCard {
   rating?: number | null;
   lectureGrade?: string | null;
   isAnswered: boolean;
-  /** 보안 글: 본문·사진이 암호화돼 있어 미리보기·썸네일이 비어 있고, 지문·Face ID로 잠금을 풀어야 보인다 */
-  isSecure?: boolean;
 }
 
 export interface Poll {
@@ -57,30 +60,23 @@ export interface PostDetail extends PostCard {
   content: string;
   poll?: Poll | null;
   images: string[];
-  visibility: "all" | "followers" | "private";
   acceptedCommentId: string | null;
   updatedAt: string;
+  /** 지문·Face ID 인증을 하기 전에는 내 글도 false (api/activityPass.ts) */
   isMine: boolean;
-  isFollowingAuthor: boolean;
-    /** 스터디·공모전 모집글: 내가 참여했는지 */
+  /** 모집글: 내가 참여했는지 */
   isJoined?: boolean;
-}
-
-/** 보안 글 잠금 해제(POST /posts/:id/unlock) 응답 */
-export interface SecureBody {
-  content: string;
-  images: string[];
-  poll: Poll | null;
 }
 
 export interface CommentNode {
   id: string;
   parentId: string | null;
-  author: AuthorSummary | null;
+  /** 삭제된 댓글은 null. 등록되지 않은 기기에서 쓴 댓글은 번호 없이 "익명" */
+  author: AnonymousAuthor | null;
   content: string;
   isDeleted: boolean;
-  isHidden: boolean;
   isAccepted: boolean;
+  /** 지문·Face ID 인증을 하기 전에는 내 댓글도 false */
   isMine: boolean;
   createdAt: string;
   updatedAt: string;
@@ -108,7 +104,8 @@ export interface Me {
   isPrivate: boolean;
   isAdmin: boolean;
   canPostEvents: boolean;
-  counts: { posts: number; feeds: number; comments: number; scraps: number; followers: number; following: number };
+  /** 커뮤니티 글·댓글 수(posts, comments)는 지문·Face ID로 인증하기 전에는 null */
+  counts: { posts: number | null; feeds: number; comments: number | null; scraps: number; followers: number; following: number };
   createdAt: string;
 }
 
@@ -123,9 +120,10 @@ export interface UserProfile {
   isPrivate: boolean;
   isWithdrawn: boolean;
   isMe: boolean;
-  postCount: number;
+  /** 커뮤니티 글·댓글 수는 인증한 본인에게만 내려준다 (그 밖에는 null) */
+  postCount: number | null;
   feedCount: number;
-  commentCount: number;
+  commentCount: number | null;
   scrapCount: number;
   followerCount: number;
   followingCount: number;
@@ -158,7 +156,8 @@ export type NotificationType =
 export interface NotificationItem {
   id: string;
   type: NotificationType;
-  actor: AuthorSummary | null;
+  /** 커뮤니티 알림은 익명이라 nickname("익명 N"·"익명")만 있다 (스터디·공모전 참여 알림만 실제 닉네임) */
+  actor: (AnonymousAuthor & Partial<AuthorSummary>) | null;
   actorCount: number;
   post: { id: string; title: string; board: BoardKey } | null;
   feedId?: string | null;

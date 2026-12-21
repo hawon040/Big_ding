@@ -14,6 +14,9 @@ const isAdmin = require("../middleware/adminMiddleware");
 const { escapeRegex } = require("../utils/regex");
 const { withLegacyComments } = require("../utils/comments");
 const { detachAllFollows } = require("../services/relationService");
+const { requireTrustedDevice } = require("../utils/trustedDevice");
+const { newCode, saveDeviceCode } = require("../utils/deviceCodes");
+const { handleError } = require("../utils/validate");
 
 router.use(auth, isAdmin);
 
@@ -148,6 +151,46 @@ router.patch("/users/:userId/event-admin", async (req, res) => {
     res.json(target);
   } catch (err) {
     res.status(500).json({ message: "서버 오류" });
+  }
+});
+
+// DELETE /api/admin/users/:userId/unlock-devices - 지문·얼굴 인증 기기 초기화
+// 등록한 휴대폰을 잃어버리면 새 기기를 추가할 코드를 받을 수 없으므로, 본인 확인 후 관리자가 풀어준다.
+// 초기화하면 어느 기기나 믿게 되므로(utils/trustedDevice.js), 훔친 관리자 계정으로는 할 수 없게 등록된 기기에서만 된다.
+router.delete("/users/:userId/unlock-devices", async (req, res) => {
+  try {
+    await requireTrustedDevice(req);
+    if (!mongoose.Types.ObjectId.isValid(req.params.userId)) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+    const user = await User.findByIdAndUpdate(req.params.userId, { $set: { webauthnCredentials: [] } }).select("_id");
+    if (!user) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+    await AdminActionLog.create({ actor: req.user.id, actorIsAdmin: true, actionType: "resetUnlockDevices", targetAuthor: user._id });
+    res.json({ message: "인증 기기를 초기화했습니다." });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+// POST /api/admin/users/:userId/unlock-code - 첫 인증 기기 등록 코드 발급 (30분)
+// 학교 이메일로 코드를 받지 못하는 회원에게, 본인인지 직접 확인한 뒤 알려준다.
+const UNLOCK_CODE_TTL_MS = 30 * 60 * 1000;
+router.post("/users/:userId/unlock-code", async (req, res) => {
+  try {
+    await requireTrustedDevice(req);
+    const { userId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+    // 관리자 계정이 털렸을 때 해커가 자기 기기를 등록할 코드를 스스로 만들지 못하게 한다
+    if (userId === req.user.id) return res.status(400).json({ message: "내 계정의 코드는 만들 수 없어요. 학교 이메일로 받거나 다른 관리자에게 요청해주세요." });
+    const user = await User.findById(userId).select("webauthnCredentials isWithdrawn").lean();
+    if (!user || user.isWithdrawn) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+    if (user.webauthnCredentials?.length) {
+      return res.status(400).json({ message: "이미 인증 기기가 등록된 회원이에요. 기기를 잃어버렸다면 먼저 인증 기기를 초기화해주세요." });
+    }
+    await AdminActionLog.create({ actor: req.user.id, actorIsAdmin: true, actionType: "issueUnlockCode", targetAuthor: user._id });
+    const code = newCode();
+    saveDeviceCode(userId, code, { ttlMs: UNLOCK_CODE_TTL_MS, first: true });
+    res.status(201).json({ code, expiresIn: UNLOCK_CODE_TTL_MS / 1000 });
+  } catch (err) {
+    handleError(res, err);
   }
 });
 
@@ -318,6 +361,7 @@ router.get("/posts", async (req, res) => {
 
     const [posts, total] = await Promise.all([
       Post.find(query)
+        .select("+secureBody")
         .populate("author", "nickname avatar studentId")
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)

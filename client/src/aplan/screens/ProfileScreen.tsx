@@ -4,7 +4,7 @@ import { userApi, reportApi } from "@/api/aplan";
 import { Avatar } from "@/aplan/components/Avatar";
 import { ImageViewer } from "@/aplan/components/ImageViewer";
 import { IconButton } from "@/aplan/components/IconButton";
-import { FeedGrid, PostRows, ProfileStats, UnderlineTabs, type ProfileTab } from "@/aplan/components/ProfileParts";
+import { FeedGrid, ProfileStats } from "@/aplan/components/ProfileParts";
 import { BottomSheet, SheetItem } from "@/aplan/components/BottomSheet";
 import { EmptyState, ErrorState, Skeleton } from "@/aplan/components/States";
 import { useInfiniteList } from "@/aplan/hooks/useInfiniteList";
@@ -14,28 +14,22 @@ import { alertDialog } from "@/aplan/components/Dialog";
 import "@/styles/aplan-tokens.css";
 import { useSwipeBack } from "@/aplan/hooks/useSwipeBack";
 
-const TABS: { key: ProfileTab; label: string }[] = [
-  { key: "feeds", label: "피드글" },
-  { key: "posts", label: "커뮤니티 글" },
-];
 const REPORT_REASONS = ["스팸/광고", "욕설·혐오 표현", "음란물", "기타"];
 
 interface ProfileScreenProps {
   userId: string;
   onBack: () => void;
-  onOpenPost: (id: string) => void;
   onOpenFeed: (id: string) => void;
   onOpenFollows: (userId: string, tab: "followers" | "following") => void;
 }
 
 // 다른 사용자 프로필 (Figma에 없는 화면 — 5개 시안 모두 09-상세까지만 있다).
 // 마이페이지(A-07)와 같은 톤으로 구성하되 프로필 수정 대신 팔로우 버튼, 차단·신고 메뉴를 둔다.
-// 탭은 마이페이지와 같이 피드글 / 커뮤니티 글. 팔로워·팔로잉 숫자를 누르면 목록으로 간다.
-export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFollows }: ProfileScreenProps) {
+// 커뮤니티는 익명이라 이 사람이 쓴 커뮤니티 글과 글 수는 보여주지 않고 피드글만 보여준다. 팔로워·팔로잉 숫자를 누르면 목록으로 간다.
+export function ProfileScreen({ userId, onBack, onOpenFeed, onOpenFollows }: ProfileScreenProps) {
   useSwipeBack(onBack);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<ProfileTab>("feeds");
   const [followBusy, setFollowBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -54,12 +48,8 @@ export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFo
   // 피드는 나와 팔로우 관계(내가 팔로우하거나 나를 팔로우)인 사람 것만 볼 수 있다 (서버 규칙과 같음)
   const canViewFeeds = canViewContent && (!!profile?.isMe || !!profile?.isFollowing || !!profile?.followsMe);
   const feeds = useInfiniteList(
-    (cursor) => (tab === "feeds" && canViewFeeds ? userApi.feeds(userId, cursor) : Promise.resolve(empty)),
-    [tab, userId, canViewFeeds],
-  );
-  const posts = useInfiniteList(
-    (cursor) => (tab === "posts" && canViewContent ? userApi.posts(userId, cursor) : Promise.resolve(empty)),
-    [tab, userId, canViewContent],
+    (cursor) => (canViewFeeds ? userApi.feeds(userId, cursor) : Promise.resolve(empty)),
+    [userId, canViewFeeds],
   );
 
   // 숫자·팔로우 상태만 조용히 새로 고친다 (팔로우 직후, 실시간 이벤트, 앱 복귀)
@@ -150,7 +140,6 @@ export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFo
             <ProfileStats
               stats={[
                 { label: "피드글", value: profile.feedCount },
-                { label: "게시글", value: profile.postCount },
                 { label: "팔로워", value: profile.followerCount, onClick: canViewContent ? () => onOpenFollows(userId, "followers") : undefined },
                 { label: "팔로잉", value: profile.followingCount, onClick: canViewContent ? () => onOpenFollows(userId, "following") : undefined },
               ]}
@@ -159,19 +148,13 @@ export function ProfileScreen({ userId, onBack, onOpenPost, onOpenFeed, onOpenFo
             {!canViewContent ? (
               <EmptyState title="비공개 계정이에요" description="맞팔로우하면 글을 볼 수 있어요" />
             ) : (
-              <>
-                <UnderlineTabs tabs={TABS} active={tab} onChange={setTab} label="게시물" />
-
-                <div className="flex w-full flex-1 flex-col items-start gap-[4px]">
-                  {tab === "feeds" &&
-                    (canViewFeeds ? (
-                      <FeedGrid list={feeds} emptyTitle="올린 피드가 없어요" onOpen={onOpenFeed} />
-                    ) : (
-                      <EmptyState title="팔로우하면 피드를 볼 수 있어요" description="피드는 팔로잉·팔로워끼리만 보여요" />
-                    ))}
-                  {tab === "posts" && <PostRows list={posts} emptyTitle="작성한 커뮤니티 글이 없어요" onOpen={onOpenPost} />}
-                </div>
-              </>
+              <div className="flex w-full flex-1 flex-col items-start gap-[4px]">
+                {canViewFeeds ? (
+                  <FeedGrid list={feeds} emptyTitle="올린 피드가 없어요" onOpen={onOpenFeed} />
+                ) : (
+                  <EmptyState title="팔로우하면 피드를 볼 수 있어요" description="피드는 팔로잉·팔로워끼리만 보여요" />
+                )}
+              </div>
             )}
           </>
         )}

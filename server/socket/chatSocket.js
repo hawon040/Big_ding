@@ -3,11 +3,14 @@ const jwt = require("jsonwebtoken");
 const Message = require("../models/Message");
 const User = require("../models/User");
 const { filterProfanity } = require("../middleware/profanityFilter");
+const { loadTrust } = require("../utils/trustedDevice");
 
 // userId -> 연결된 소켓 수. 한 사람이 여러 탭/화면에서 동시에 연결할 수 있어서 수를 센다.
 // 이벤트는 사용자별 방(user_<id>)으로 보내므로 연결된 소켓 모두가 받는다.
 const onlineUsers = new Map();
 const userRoom = (userId) => `user_${userId}`;
+// 등록된 기기의 소켓만 들어가는 방. 공강모임(익명) 채팅 이벤트는 여기로만 보낸다 (utils/trustedDevice.js)
+const trustedRoom = (userId) => `trusted_${userId}`;
 let ioInstance = null;
 
 // 나와 상대방 중 한쪽이라도 상대를 차단했다면 채팅을 주고받을 수 없다.
@@ -35,10 +38,11 @@ const initSocket = (server) => {
   ioInstance = io;
 
   // JWT 인증
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
+      const { token, deviceToken } = socket.handshake.auth;
       socket.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
+      socket.trusted = (await loadTrust(socket.user.id, deviceToken)).trusted;
       next();
     } catch {
       next(new Error("인증 실패"));
@@ -48,6 +52,7 @@ const initSocket = (server) => {
   io.on("connection", (socket) => {
     const userId = socket.user.id;
     socket.join(userRoom(userId));
+    if (socket.trusted) socket.join(trustedRoom(userId));
     const connections = (onlineUsers.get(userId) || 0) + 1;
     onlineUsers.set(userId, connections);
     if (connections === 1) io.emit("online_users", Array.from(onlineUsers.keys()));
@@ -98,9 +103,16 @@ const initSocket = (server) => {
 };
 
 // 다른 라우터(REST)에서 특정 사용자가 온라인이면 실시간 이벤트를 보낼 때 쓴다.
-const emitToUser = (userId, event, payload) => {
-  if (ioInstance) ioInstance.to(userRoom(String(userId))).emit(event, payload);
+const emitToUser = (userId, event, payload, { trustedOnly = false } = {}) => {
+  const room = trustedOnly ? trustedRoom : userRoom;
+  if (ioInstance) ioInstance.to(room(String(userId))).emit(event, payload);
+};
+
+// 첫 기기를 등록하면 그 전에 연결돼 있던 소켓은 더 이상 믿지 않는다. 등록한 기기는 증표를 들고 다시 연결한다.
+const dropTrustedSockets = (userId) => {
+  if (ioInstance) ioInstance.in(trustedRoom(String(userId))).socketsLeave(trustedRoom(String(userId)));
 };
 
 module.exports = initSocket;
 module.exports.emitToUser = emitToUser;
+module.exports.dropTrustedSockets = dropTrustedSockets;

@@ -29,7 +29,7 @@ const SCREENS: Record<string, () => ReactElement> = {
   "a07-my": () => <MainShell initialTab="my" />,
   "a09-detail": () => (
     <div className="a-screen flex h-dvh flex-col overflow-hidden">
-      <PostDetailScreen postId="p1" onBack={noop} onOpenUser={noop} />
+      <PostDetailScreen postId="p1" onBack={noop} />
     </div>
   ),
   "a08-settings": () => (
@@ -39,7 +39,7 @@ const SCREENS: Record<string, () => ReactElement> = {
   ),
   "profile": () => (
     <div className="a-screen flex h-dvh flex-col overflow-hidden">
-      <ProfileScreen userId="u2" onBack={noop} onOpenPost={noop} onOpenFeed={noop} onOpenFollows={noop} />
+      <ProfileScreen userId="u2" onBack={noop} onOpenFeed={noop} onOpenFollows={noop} />
     </div>
   ),
   // Figma 번호 없음 (Figma의 A-08은 설정 화면)

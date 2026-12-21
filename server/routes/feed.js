@@ -6,7 +6,7 @@ const auth = require("../middleware/authMiddleware");
 const { TOPICS, TOPIC_KEYS } = require("../constants/topics");
 const { getViewerContext, visiblePostsFilter } = require("../utils/access");
 const { parseLimit, decodeCursor, pageBy, BadCursorError } = require("../utils/pagination");
-const { AUTHOR_FIELDS, cardProjection, toPostCard } = require("../utils/serializers");
+const { cardProjection, toPostCard } = require("../utils/serializers");
 const { POPULAR_WINDOW_MS, maybeRefreshPopularity } = require("../utils/popularity");
 const v = require("../utils/validate");
 
@@ -60,7 +60,7 @@ router.get("/", auth, async (req, res) => {
       field: "popularityScore",
       cursor: pageCursor,
       limit: pageLimit,
-      build: (q) => q.select(cardProjection(req.user.id)).populate("author", AUTHOR_FIELDS).lean(),
+      build: (q) => q.select(cardProjection(req.user.id)).lean(),
     });
 
     let phase = cursor?.phase || (topicKeys.length ? "t" : "g");

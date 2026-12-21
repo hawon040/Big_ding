@@ -16,19 +16,20 @@ const sampleImage =
   );
 
 const author = { id: "u1", nickname: "데이터곰", department: "통계학과", profileImage: null, isWithdrawn: false };
+const anonymous = { nickname: "익명 12" }; // 커뮤니티 글·댓글 작성자
 
 export const feedPosts: PostCard[] = [
   {
     id: "p1", board: "free", title: "Pandas로 공공데이터 EDA 해본 후기 공유합니다",
     contentPreview: "서울시 공공자전거 대여 데이터를 Pandas로 정리하고 시간대별·요일별 패턴을 시각화해봤어요. 전처리에서 막혔던 부분 위주로 정리합니다.",
-    thumbnail: sampleImage, imageCount: 1, author, topics: ["python"], tags: ["pandas", "eda"],
+    thumbnail: sampleImage, imageCount: 1, author: anonymous, topics: ["python"], tags: ["pandas", "eda"],
     createdAt: minutesAgo(10), likeCount: 24, commentCount: 8, scrapCount: 3, viewCount: 120,
     isLiked: false, isScrapped: false, recruit: null, isAnswered: false,
   },
   {
     id: "p2", board: "career", title: "빅데이터분석기사 실기 2주 합격 루트",
     contentPreview: "필기 붙고 실기까지 2주 남았을 때 어떤 순서로 공부했는지, 작업형 1·2·3유형별로 자주 나오는 코드 패턴을 정리했습니다.",
-    thumbnail: null, imageCount: 0, author, topics: ["bigdata-cert"], tags: ["빅분기"],
+    thumbnail: null, imageCount: 0, author: anonymous, topics: ["bigdata-cert"], tags: ["빅분기"],
     createdAt: minutesAgo(10), likeCount: 24, commentCount: 8, scrapCount: 5, viewCount: 98,
     isLiked: false, isScrapped: false, recruit: null, isAnswered: false,
   },
@@ -36,7 +37,7 @@ export const feedPosts: PostCard[] = [
 
 const listItem = (id: string, board: PostCard["board"], title: string, extra: Partial<PostCard> = {}): PostCard => ({
   id, board, title, contentPreview: "", thumbnail: sampleImage, imageCount: 1,
-  author: { ...author, nickname: "닉네임" }, topics: ["ml"], tags: [],
+  author: anonymous, topics: ["ml"], tags: [],
   createdAt: minutesAgo(5), likeCount: 3, commentCount: 12, scrapCount: 0, viewCount: 230,
   isLiked: false, isScrapped: false, recruit: null, isAnswered: false, ...extra,
 });
@@ -93,11 +94,9 @@ const postDetails: Record<string, PostDetail> = {
       '```python\ndf.groupby("dept")["score"]\n  .mean().plot(kind="bar")\n```\n\n' +
       "전처리에서 막혔던 부분 위주로 정리했으니 궁금한 점은 댓글로 남겨주세요!",
     images: [sampleImage],
-    visibility: "all",
     acceptedCommentId: null,
     updatedAt: feedPosts[0].createdAt,
     isMine: false,
-    isFollowingAuthor: false,
   },
 };
 
@@ -107,13 +106,13 @@ const commentTrees: Record<string, CommentTree> = {
     acceptedCommentId: null,
     items: [
       {
-        id: "cm10", parentId: null, author: { ...sampleActor, nickname: "파이썬러버" },
-        content: "시각화는 seaborn 쓰셨나요?", isDeleted: false, isHidden: false, isAccepted: false, isMine: false,
+        id: "cm10", parentId: null, author: { nickname: "익명 41" },
+        content: "시각화는 seaborn 쓰셨나요?", isDeleted: false, isAccepted: false, isMine: false,
         createdAt: minutesAgo(3), updatedAt: minutesAgo(3),
         replies: [
           {
-            id: "cm11", parentId: "cm10", author, content: "네 맞아요, sns.barplot 썼습니다!",
-            isDeleted: false, isHidden: false, isAccepted: false, isMine: true,
+            id: "cm11", parentId: "cm10", author: anonymous, content: "네 맞아요, sns.barplot 썼습니다!",
+            isDeleted: false, isAccepted: false, isMine: true,
             createdAt: minutesAgo(1), updatedAt: minutesAgo(1),
           },
         ],
@@ -125,14 +124,14 @@ const commentTrees: Record<string, CommentTree> = {
 const detailOf = (id: string): PostDetail => {
   if (postDetails[id]) return postDetails[id];
   const card = allPosts.find((p) => p.id === id) ?? feedPosts[0];
-  return { ...card, content: card.contentPreview, images: [], visibility: "all", acceptedCommentId: null, updatedAt: card.createdAt, isMine: false, isFollowingAuthor: false };
+  return { ...card, content: card.contentPreview, images: [], acceptedCommentId: null, updatedAt: card.createdAt, isMine: false };
 };
 
 const commentsOf = (id: string): CommentTree => commentTrees[id] ?? { items: [], commentCount: 0, acceptedCommentId: null };
 
 const notifications: NotificationItem[] = [
   {
-    id: "n1", type: "comment", actor: sampleActor, actorCount: 1,
+    id: "n1", type: "comment", actor: { nickname: "익명 41" }, actorCount: 1,
     post: { id: "c1", title: "XGBoost 파라미터 튜닝 질문 있습니다", board: "question" },
     commentId: "cm1", commentContent: "learning_rate 먼저 줄여보세요!", message: null, until: null,
     isRead: false, createdAt: minutesAgo(5),
@@ -149,7 +148,7 @@ const notifications: NotificationItem[] = [
     isRead: true, createdAt: minutesAgo(120),
   },
   {
-    id: "n4", type: "accepted", actor: sampleActor, actorCount: 1,
+    id: "n4", type: "accepted", actor: { nickname: "익명 7" }, actorCount: 1,
     post: { id: "c1", title: "XGBoost 파라미터 튜닝 질문 있습니다", board: "question" },
     commentId: "cm1", commentContent: null, message: null, until: null,
     isRead: true, createdAt: minutesAgo(200),
@@ -214,13 +213,13 @@ const routes: [RegExp, Handler][] = [
         const board = String(data.get("board") || "free") as PostCard["board"];
         const created: PostCard = {
           id, board, title: String(data.get("title") || ""), contentPreview: String(data.get("content") || "").slice(0, 100),
-          thumbnail: null, imageCount: 0, author,
+          thumbnail: null, imageCount: 0, author: anonymous,
           topics: JSON.parse(String(data.get("topics") || "[]")), tags: JSON.parse(String(data.get("tags") || "[]")),
           createdAt: new Date().toISOString(), likeCount: 0, commentCount: 0, scrapCount: 0, viewCount: 0,
           isLiked: false, isScrapped: false, recruit: null, isAnswered: false,
         };
         communityPosts.unshift(created);
-        postDetails[id] = { ...created, content: created.contentPreview, images: [], visibility: "all", acceptedCommentId: null, updatedAt: created.createdAt, isMine: true, isFollowingAuthor: false };
+        postDetails[id] = { ...created, content: created.contentPreview, images: [], acceptedCommentId: null, updatedAt: created.createdAt, isMine: true };
         return { _id: id };
       }
       const board = c.params?.board;
@@ -276,10 +275,18 @@ const routes: [RegExp, Handler][] = [
     return sampleMe;
   }],
   [/^\/users\/account$/, () => ({ message: "탈퇴되었습니다." })],
-  [/^\/users\/[^/]+\/posts$/, (c): Page<PostCard> => {
-    const id = (c.url || "").split("?")[0].split("/")[2];
-    return { items: allPosts.filter((p) => p.author?.id === id), nextCursor: null };
-  }],
+  [/^\/users\/me\/unlock\/options$/, () => ({
+    unlock: { challenge: "AAAA", token: "preview", credentialIds: [] },
+    appDeviceIds: [],
+    needsFirstDevice: true,
+    isTrustedDevice: true,
+  })],
+  [/^\/users\/me\/unlock\/devices\/first$/, () => ({ sentTo: "20*****@bu.ac.kr" })],
+  [/^\/users\/me\/unlock\/devices\/redeem$/, () => ({
+    register: { challenge: "AAAA", token: "preview", user: { id: "AAAA", name: sampleMe.studentId, displayName: sampleMe.nickname } },
+  })],
+  [/^\/users\/me\/unlock\/devices$/, () => ({ token: "preview", expiresIn: 300, deviceToken: "preview" })],
+  [/^\/users\/[^/]+\/posts$/, (): Page<PostCard> => ({ items: feedPosts, nextCursor: null })],
   [/^\/users\/[^/]+\/comments$/, (c): Page<MyComment> => {
     const id = (c.url || "").split("?")[0].split("/")[2];
     return { items: id === sampleMe.id ? myComments : [], nextCursor: null };
@@ -298,11 +305,11 @@ const routes: [RegExp, Handler][] = [
       id, nickname: u?.nickname ?? "알 수 없음", profileImage: u?.profileImage ?? null,
       department: u?.department ?? null, grade: 3, bio: u?.bio ?? null, interests: ["python", "ml"],
       isPrivate: false, isWithdrawn: false, isMe: false,
-      postCount: allPosts.filter((p) => p.author?.id === id).length, feedCount: 0, commentCount: 4, scrapCount: 2,
+      postCount: null, feedCount: 0, commentCount: null, scrapCount: 2,
       followerCount: 20, followingCount: 15, isFollowing: u?.isFollowing ?? false, isMutualFollow: false, isFriend: false,
     };
   }],
-  [/^\/notifications$/, (): Page<NotificationItem> => ({ items: notifications, nextCursor: null })],
+  [/^\/notifications$/, () => ({ items: notifications, nextCursor: null, locked: null })],
   [/^\/notifications\/read-all$/, () => {
     notifications.forEach((n) => (n.isRead = true));
     return { message: "읽음 처리되었습니다." };
@@ -322,8 +329,8 @@ const routes: [RegExp, Handler][] = [
     const tree = commentTrees[id] ?? (commentTrees[id] = { items: [], commentCount: 0, acceptedCommentId: null });
     const data = typeof c.data === "string" ? JSON.parse(c.data) : c.data;
     const node = {
-      id: `cm${Date.now()}`, parentId: data?.parentId ?? null, author,
-      content: data?.content ?? "", isDeleted: false, isHidden: false, isAccepted: false, isMine: true,
+      id: `cm${Date.now()}`, parentId: data?.parentId ?? null, author: anonymous,
+      content: data?.content ?? "", isDeleted: false, isAccepted: false, isMine: true,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     };
     if (node.parentId) {

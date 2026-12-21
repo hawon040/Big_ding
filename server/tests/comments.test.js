@@ -1,4 +1,4 @@
-const { setupDb, createUser, api, createPost, flush, User, Post } = require("./helpers");
+const { setupDb, createUser, api, unlocked, createPost, flush, User, Post } = require("./helpers");
 const Comment = require("../models/Comment");
 const Notification = require("../models/Notification");
 
@@ -66,10 +66,10 @@ describe("GET /api/posts/:id/comments", () => {
     const lonely = await addComment(a.token, post._id, { content: "혼자" });
     const lonelyId = lonely.body.find((c) => c.content === "혼자")._id;
 
-    await api(a.token).delete(`/api/comments/${parentId}`);
-    await api(a.token).delete(`/api/comments/${lonelyId}`);
+    await unlocked(a).delete(`/api/comments/${parentId}`);
+    await unlocked(a).delete(`/api/comments/${lonelyId}`);
 
-    const res = await api(author.token).get(`/api/posts/${post._id}/comments`);
+    const res = await unlocked(author).get(`/api/posts/${post._id}/comments`);
     expect(res.status).toBe(200);
     expect(res.body.items).toHaveLength(1);
     expect(res.body.items[0]).toMatchObject({ isDeleted: true, content: "삭제된 댓글입니다.", author: null });
@@ -77,14 +77,14 @@ describe("GET /api/posts/:id/comments", () => {
     expect(res.body.commentCount).toBe(1);
   });
 
-  test("차단한 사용자의 댓글은 가려진다", async () => {
+  test("차단한 사용자의 댓글도 똑같이 보인다 (가리면 어느 댓글이 그 사람 것인지 드러난다)", async () => {
     const author = await createUser();
     const troll = await createUser();
     const post = await createPost(author.token);
     await addComment(troll.token, post._id, { content: "나쁜 댓글" });
     await api(author.token).post(`/api/users/${troll.id}/block`);
     const res = await api(author.token).get(`/api/posts/${post._id}/comments`);
-    expect(res.body.items).toHaveLength(0);
+    expect(res.body.items.map((c) => c.content)).toEqual(["나쁜 댓글"]);
   });
 });
 
@@ -95,12 +95,12 @@ describe("PATCH / DELETE /api/comments/:id", () => {
     const post = await createPost(author.token);
     const res = await addComment(author.token, post._id, { content: "원래" });
     const id = res.body[0]._id;
-    expect((await api(other.token).patch(`/api/comments/${id}`).send({ content: "x" })).status).toBe(403);
-    expect((await api(other.token).delete(`/api/comments/${id}`)).status).toBe(403);
-    const edited = await api(author.token).patch(`/api/comments/${id}`).send({ content: "수정" });
+    expect((await unlocked(other).patch(`/api/comments/${id}`).send({ content: "x" })).status).toBe(403);
+    expect((await unlocked(other).delete(`/api/comments/${id}`)).status).toBe(403);
+    const edited = await unlocked(author).patch(`/api/comments/${id}`).send({ content: "수정" });
     expect(edited.body.content).toBe("수정");
-    expect((await api(author.token).delete(`/api/comments/${id}`)).status).toBe(200);
-    expect((await api(author.token).delete(`/api/comments/${id}`)).status).toBe(404);
+    expect((await unlocked(author).delete(`/api/comments/${id}`)).status).toBe(200);
+    expect((await unlocked(author).delete(`/api/comments/${id}`)).status).toBe(404);
     expect((await Post.findById(post._id)).commentCount).toBe(0);
     expect((await User.findById(author.id)).commentCount).toBe(0);
   });
@@ -109,7 +109,7 @@ describe("PATCH / DELETE /api/comments/:id", () => {
     const author = await createUser();
     const post = await createPost(author.token);
     const res = await addComment(author.token, post._id, { content: "댓글" });
-    const del = await api(author.token).delete(`/api/posts/${post._id}/comments/${res.body[0]._id}`);
+    const del = await unlocked(author).delete(`/api/posts/${post._id}/comments/${res.body[0]._id}`);
     expect(del.status).toBe(200);
     expect(del.body[0]).toMatchObject({ isDeleted: true, content: "삭제된 댓글입니다." });
   });
@@ -128,11 +128,11 @@ describe("POST /api/comments/:id/accept", () => {
 
   test("글 작성자만 1개 채택, 채택 댓글이 맨 위, 알림, 이후 변경·삭제 불가", async () => {
     const { author, answerer, post, c1, c2 } = await setup();
-    expect((await api(answerer.token).post(`/api/comments/${c2}/accept`)).status).toBe(403);
-    const ok = await api(author.token).post(`/api/comments/${c2}/accept`);
+    expect((await unlocked(answerer).post(`/api/comments/${c2}/accept`)).status).toBe(403);
+    const ok = await unlocked(author).post(`/api/comments/${c2}/accept`);
     expect(ok.status).toBe(200);
-    expect((await api(author.token).post(`/api/comments/${c1}/accept`)).status).toBe(409);
-    expect((await api(answerer.token).delete(`/api/comments/${c2}`)).status).toBe(400);
+    expect((await unlocked(author).post(`/api/comments/${c1}/accept`)).status).toBe(409);
+    expect((await unlocked(answerer).delete(`/api/comments/${c2}`)).status).toBe(400);
 
     const tree = await api(author.token).get(`/api/posts/${post._id}/comments`);
     expect(tree.body.items[0]).toMatchObject({ id: c2, isAccepted: true });
@@ -148,11 +148,11 @@ describe("POST /api/comments/:id/accept", () => {
     const post = await createPost(author.token);
     const other = await createUser();
     const r = await addComment(other.token, post._id, { content: "댓글" });
-    expect((await api(author.token).post(`/api/comments/${r.body[0]._id}/accept`)).status).toBe(400);
+    expect((await unlocked(author).post(`/api/comments/${r.body[0]._id}/accept`)).status).toBe(400);
 
     const q = await createPost(author.token, { board: "question", topics: JSON.stringify(["sql"]) });
     const own = await addComment(author.token, q._id, { content: "셀프" });
-    expect((await api(author.token).post(`/api/comments/${own.body[0]._id}/accept`)).status).toBe(400);
+    expect((await unlocked(author).post(`/api/comments/${own.body[0]._id}/accept`)).status).toBe(400);
     expect(await Comment.countDocuments({ isAccepted: true })).toBe(0);
   });
 });

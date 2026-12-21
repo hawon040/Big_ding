@@ -16,12 +16,13 @@ const LIKE_BUNDLE_MS = 60 * 60 * 1000;
 const toId = (v) => new mongoose.Types.ObjectId(String(v?._id || v));
 
 // 알림 하나를 만든다. 본인에게·탈퇴한 사람에게·나를 차단한 사람에게는 보내지 않는다.
+// 익명인 커뮤니티 글(post) 알림은 차단했어도 보낸다. 안 보내면 알림이 오지 않은 댓글이 차단한 사람 것임을 알 수 있다.
 // 같은 글 좋아요는 1시간 안이면 기존 알림에 묶는다 ("OO님 외 N명이 좋아요").
 const notify = async ({ recipient, sender, type, post, feed, comment, commentContent, message }) => {
   if (!recipient || sameId(recipient, sender)) return null;
   const target = await User.findById(recipient).select("notificationSettings isWithdrawn blockedUsers").lean();
   if (!target || target.isWithdrawn) return null;
-  if (sender && includesId(target.blockedUsers, sender)) return null;
+  if (!post && sender && includesId(target.blockedUsers, sender)) return null;
   const settingKey = SETTING_BY_TYPE[type];
   if (settingKey && target.notificationSettings?.[settingKey] === false) return null;
 
@@ -55,13 +56,11 @@ const notify = async ({ recipient, sender, type, post, feed, comment, commentCon
   });
 };
 
-// 스터디 모집글: 주제가 내 관심 주제와 겹치는 사용자에게 알림 (설정 끈 사람·차단 관계 제외)
+// 스터디 모집글: 주제가 내 관심 주제와 겹치는 사용자에게 알림 (설정 끈 사람 제외, 차단 관계는 notify와 같은 이유로 가리지 않는다)
 const notifyStudyRecruit = async (post) => {
   if (!post.topics?.length) return 0;
-  const author = await User.findById(post.author).select("blockedUsers").lean();
   const recipients = await User.find({
-    _id: { $ne: post.author, $nin: author?.blockedUsers || [] },
-    blockedUsers: { $ne: post.author },
+    _id: { $ne: post.author },
     interests: { $in: post.topics },
     isWithdrawn: { $ne: true },
     "notificationSettings.studyRecruit": { $ne: false },

@@ -1,4 +1,4 @@
-// 보안 글 열람용 생체인증(WebAuthn) 검증. 외부 라이브러리 없이 Node crypto로 서명을 확인한다.
+// "내가 쓴 글" 열람용 생체인증(WebAuthn) 검증. 외부 라이브러리 없이 Node crypto로 서명을 확인한다.
 // 웹/PWA에서는 휴대폰의 플랫폼 인증기(삼성 지문, iPhone Face ID 등)로 만든 키로 서버가 낸 일회용
 // 챌린지에 서명하게 하고, 서버는 등록해 둔 공개키로 서명과 "사용자 인증(UV)" 플래그를 확인한다.
 const crypto = require("crypto");
@@ -49,7 +49,7 @@ const readChallenge = (token, expected) => {
   for (const [key, value] of Object.entries(expected)) {
     if (String(claims[key]) !== String(value)) reject("인증 요청이 올바르지 않습니다.");
   }
-  return claims.ch;
+  return claims;
 };
 
 const checkClientData = (clientDataJSON, type, challenge) => {
@@ -76,10 +76,13 @@ const parseAuthData = (buf, origin) => {
 
 const publicKeyOf = (spkiB64u) => crypto.createPublicKey({ key: Buffer.from(spkiB64u, "base64url"), format: "der", type: "spki" });
 
+// 기기 등록 요청 토큰 확인. first: 등록된 기기가 하나도 없을 때만 유효한 "첫 기기" 등록인지
+const readRegistration = (userId, token) => readChallenge(token, { typ: "reg", uid: userId });
+
 // 등록: 브라우저의 AuthenticatorAttestationResponse에서 꺼낸 값으로 새 기기 키를 확인한다.
 // body: { token, id, clientDataJSON, authenticatorData, publicKey(SPKI DER), publicKeyAlgorithm } (바이너리는 base64url)
 const verifyRegistration = (userId, body) => {
-  const challenge = readChallenge(body.token, { typ: "reg", uid: userId });
+  const { ch: challenge } = readRegistration(userId, body.token);
   const clientDataJSON = fromB64u(body.clientDataJSON, "clientDataJSON");
   const origin = checkClientData(clientDataJSON, "webauthn.create", challenge);
   const authData = fromB64u(body.authenticatorData, "authenticatorData");
@@ -106,8 +109,8 @@ const verifyRegistration = (userId, body) => {
 
 // 열람: 등록된 공개키로 서명을 확인한다. 성공하면 새 signCount를 돌려준다.
 // body: { token, credentialId, clientDataJSON, authenticatorData, signature }
-const verifyAssertion = ({ userId, postId, credential, body }) => {
-  const challenge = readChallenge(body.token, { typ: "unlock", uid: userId, pid: postId });
+const verifyAssertion = ({ userId, credential, body }) => {
+  const { ch: challenge } = readChallenge(body.token, { typ: "unlock", uid: userId });
   const clientDataJSON = fromB64u(body.clientDataJSON, "clientDataJSON");
   const origin = checkClientData(clientDataJSON, "webauthn.get", challenge);
   const authData = fromB64u(body.authenticatorData, "authenticatorData");
@@ -132,4 +135,4 @@ const verifyAssertion = ({ userId, postId, credential, body }) => {
   return { signCount };
 };
 
-module.exports = { issueChallenge, verifyRegistration, verifyAssertion, allowedOrigins, b64u };
+module.exports = { issueChallenge, readRegistration, verifyRegistration, verifyAssertion, b64u };

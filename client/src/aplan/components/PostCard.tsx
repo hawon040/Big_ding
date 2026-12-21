@@ -1,4 +1,4 @@
-import { Bookmark, Heart, Lock, MessageCircle } from "lucide-react";
+import { Bookmark, Heart, MessageCircle } from "lucide-react";
 import { resolveAssetUrl } from "@/api";
 import { formatTime } from "@/utils";
 import { TOPIC_MAP } from "@/constants/topics";
@@ -22,8 +22,6 @@ const topicText = (post: PostCardData) =>
 // - 회색 막대 2개(2:126·2:127) 자리에 본문 미리보기 2줄 (같은 높이 26px 안에 12px 글자 2줄)
 // - IMAGE 상자(2:129, 높이 130·radius 10)에 첫 번째 사진. 사진이 없으면 상자를 숨긴다
 export function PostCard({ post, onOpen, onToggleLike, onToggleScrap }: PostCardProps) {
-  const author = post.author;
-  const authorLine = author ? [author.nickname, author.department].filter(Boolean).join(" · ") : "알 수 없음";
   const metaLine = [formatTime(post.createdAt), topicText(post)].filter(Boolean).join(" · ");
   const activeColor = "var(--a-color-text-primary)";
   const idleColor = "var(--a-color-text-secondary)";
@@ -41,9 +39,9 @@ export function PostCard({ post, onOpen, onToggleLike, onToggleScrap }: PostCard
       >
         {/* 2:124 작성자 */}
         <span className="flex items-center gap-[10px]">
-          <Avatar src={author?.profileImage} size={32} />
+          <Avatar size={32} />
           <span className="flex flex-col items-start gap-[2px] whitespace-nowrap">
-            <span className="text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>{authorLine}</span>
+            <span className="text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-text-primary)" }}>{post.author.nickname}</span>
             <span className="text-[11px] leading-[13px] font-normal" style={{ color: idleColor }}>{metaLine}</span>
           </span>
         </span>
@@ -51,13 +49,6 @@ export function PostCard({ post, onOpen, onToggleLike, onToggleScrap }: PostCard
         <span className="line-clamp-2 w-full text-[15px] leading-[18px] font-bold" style={{ color: "var(--a-color-text-primary)" }}>
           {post.title}
         </span>
-        {/* 보안 글은 본문이 암호화돼 있어 미리보기 대신 잠금 표시 */}
-        {post.isSecure && (
-          <span className="flex items-center gap-[4px] text-[12px] leading-[14px] font-[500]" style={{ color: "var(--a-color-icon)" }}>
-            <Lock size={12} strokeWidth={2} aria-hidden />
-            보안 글 · 지문·Face ID로 열 수 있어요
-          </span>
-        )}
         {/* 2:126·2:127 → 본문 미리보기 2줄 */}
         {post.contentPreview && (
           <span className="line-clamp-2 h-[26px] w-full text-[12px] leading-[13px] font-normal" style={{ color: "var(--a-color-icon)" }}>

@@ -13,10 +13,12 @@ const relations = require("../../services/relationService");
 const { liveCounts } = require("../../services/profileCounts");
 const { isBlockedBetween, includesId } = require("../../utils/access");
 const { wantsPage } = require("../../utils/pagination");
+const { hasActivityToken } = require("../../utils/activityToken");
 const { handleError, isId } = require("../../utils/validate");
 
 // /me, /me/*, /:id/posts 같은 경로는 아래 GET /:id보다 먼저 등록되어야 한다.
 router.use(require("./me"));
+router.use(require("./unlock"));
 router.use(require("./content"));
 
 // GET /api/users/profile - 내 프로필 (팔로워/팔로잉 수 포함)
@@ -325,6 +327,8 @@ router.get("/:id", auth, async (req, res) => {
     const counts = await liveCounts(user._id);
     const isFollowedByMe = user.followers.some((id) => String(id) === String(req.user.id));
     const followsMeBack = user.following.some((id) => String(id) === String(req.user.id));
+    const isMe = String(user._id) === String(req.user.id);
+    const showActivity = isMe && hasActivityToken(req);
     res.json({
       _id: user._id,
       id: String(user._id),
@@ -338,10 +342,11 @@ router.get("/:id", auth, async (req, res) => {
       interests: user.interests || [],
       isPrivate: !!user.isPrivate,
       isWithdrawn: !!user.isWithdrawn,
-      isMe: String(user._id) === String(req.user.id),
-      postCount: counts.posts,
+      isMe,
+      // 커뮤니티는 익명이라 글·댓글 수는 인증한 본인에게만 알려준다 (숫자가 늘어난 때와 새 글을 맞춰 보면 작성자가 드러난다)
+      postCount: showActivity ? counts.posts : null,
       feedCount: counts.feeds,
-      commentCount: user.commentCount || 0,
+      commentCount: showActivity ? user.commentCount || 0 : null,
       scrapCount: user.scrapCount || 0,
       followerCount: counts.followers,
       followingCount: counts.following,
