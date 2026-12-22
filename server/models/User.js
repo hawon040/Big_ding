@@ -117,6 +117,12 @@ const userSchema = new mongoose.Schema({
   //  - 웹/PWA: WebAuthn 공개키만 저장한다. 개인키는 휴대폰 보안 칩을 떠나지 않는다.
   //  - 휴대폰 앱: 앱에 저장된 무작위 비밀값의 해시(secretHash)만 저장한다.
   webauthnCredentials: {
+      // 생체 로그인용 기기 공개키 (내 글 잠금용과 분리)
+  loginCredentials: {
+    type: [{ _id: false, credentialId: String, publicKey: String, alg: Number, signCount: Number }],
+    select: false,
+    default: [],
+  },
     type: [{
       _id: false,
       credentialId: { type: String, required: true },
@@ -152,6 +158,13 @@ const userSchema = new mongoose.Schema({
   followingCount: { type: Number, default: 0 },
 
 }, { timestamps: true }); // createdAt, updatedAt 자동 생성
+
+userSchema.pre("save", async function (next) {
+  if (!this.isModified("password")) return next();
+  this.password = await bcrypt.hash(this.password, 10);
+  this.loginCredentials = [];
+  next();
+});
 
 // 피드/채팅/채팅목록 조회마다 "나를 차단한 사람" 목록을 찾기 위해 User.find({ blockedUsers: id })를
 // 자주 호출하므로 인덱스를 걸어둔다.

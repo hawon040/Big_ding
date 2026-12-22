@@ -81,8 +81,8 @@ const readRegistration = (userId, token) => readChallenge(token, { typ: "reg", u
 
 // 등록: 브라우저의 AuthenticatorAttestationResponse에서 꺼낸 값으로 새 기기 키를 확인한다.
 // body: { token, id, clientDataJSON, authenticatorData, publicKey(SPKI DER), publicKeyAlgorithm } (바이너리는 base64url)
-const verifyRegistration = (userId, body) => {
-  const { ch: challenge } = readRegistration(userId, body.token);
+const verifyRegistration = (userId, body, typ = "reg") => {
+  const { ch: challenge } = readChallenge(body.token, { typ, uid: userId });
   const clientDataJSON = fromB64u(body.clientDataJSON, "clientDataJSON");
   const origin = checkClientData(clientDataJSON, "webauthn.create", challenge);
   const authData = fromB64u(body.authenticatorData, "authenticatorData");
@@ -109,8 +109,8 @@ const verifyRegistration = (userId, body) => {
 
 // 열람: 등록된 공개키로 서명을 확인한다. 성공하면 새 signCount를 돌려준다.
 // body: { token, credentialId, clientDataJSON, authenticatorData, signature }
-const verifyAssertion = ({ userId, credential, body }) => {
-  const { ch: challenge } = readChallenge(body.token, { typ: "unlock", uid: userId });
+const verifyAssertion = ({ userId, credential, body, typ = "unlock" }) => {
+  const { ch: challenge } = readChallenge(body.token, { typ, uid: userId });
   const clientDataJSON = fromB64u(body.clientDataJSON, "clientDataJSON");
   const origin = checkClientData(clientDataJSON, "webauthn.get", challenge);
   const authData = fromB64u(body.authenticatorData, "authenticatorData");

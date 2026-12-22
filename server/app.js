@@ -61,7 +61,8 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 // 라우터 연결
-app.use("/api/auth", require("./routes/auth")); // authLimiter는 위에서 이미 /api/auth에 적용됨
+app.use("/api/auth", require("./routes/auth"));
+app.use("/api/auth/biometric", require("./routes/biometricLogin")); // authLimiter는 위에서 이미 /api/auth에 적용됨
 app.use("/api/posts", require("./routes/posts"));
 app.use("/api/comments", require("./routes/comments"));
 app.use("/api/feed", require("./routes/feed"));
