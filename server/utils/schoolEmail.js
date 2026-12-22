@@ -11,9 +11,10 @@ const TIMEOUT_MS = 15_000;
 const SCHOOL_EMAIL_RULE = /^[a-z0-9._%+-]+@bu\.ac\.kr$/;
 
 const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
-// 주소를 주면 그 주소를, 없으면 학번@bu.ac.kr로 본다. 학교 주소가 아니면 null
-const resolveSchoolEmail = (rawEmail, studentId) => {
-  const email = rawEmail ? normalizeEmail(rawEmail) : `${studentId}@bu.ac.kr`;
+// 사용자가 입력한 학교 주소를 정리해 돌려준다. 비었거나 학교 주소가 아니면 null.
+// 학교 계정 아이디는 학번이 아니므로(예: hong.gd@bu.ac.kr) 학번@bu.ac.kr로 짐작해 보내지 않는다.
+const resolveSchoolEmail = (rawEmail) => {
+  const email = normalizeEmail(rawEmail);
   return SCHOOL_EMAIL_RULE.test(email) ? email : null;
 };
 // 화면에는 본인만 알아볼 만큼만 보여준다: 20*****@bu.ac.kr

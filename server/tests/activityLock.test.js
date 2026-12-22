@@ -64,7 +64,9 @@ const makePhone = (origin = ORIGIN) => {
 const options = async (token) => (await api(token).get(`${BASE}/options`)).body;
 const register = (token, body) => api(token).post(`${BASE}/devices`).send(body);
 const PASSWORD = "password1!"; // helpers.createUser의 비밀번호
-const firstDevice = (token, password = PASSWORD) => api(token).post(`${BASE}/devices/first`).send({ password });
+// email: 학교 이메일이 등록되지 않은 계정이 입력하는 주소 (등록된 계정은 이 값을 쓰지 않는다). 기본은 겹치지 않는 주소
+const firstDevice = (token, password = PASSWORD, email = `m${crypto.randomBytes(4).toString("hex")}@bu.ac.kr`) =>
+  api(token).post(`${BASE}/devices/first`).send({ password, email });
 const redeem = (token, code) => api(token).post(`${BASE}/devices/redeem`).send({ code });
 const mailedCode = () => mails.at(-1).text.match(/\d{6}/)[0];
 // 첫 기기 등록용 챌린지: 비밀번호 → 학교 이메일로 받은 코드
@@ -159,21 +161,54 @@ describe("계정을 훔친 사람이 자기 휴대폰으로 시도", () => {
   });
 
   test("비밀번호까지 털려도 학교 이메일로 간 코드가 없으면 첫 기기로 등록할 수 없다", async () => {
-    const me = await createUser();
+    const me = await createUser({ schoolEmail: "hong.gd@bu.ac.kr" });
     const res = await firstDevice(me.token);
-    expect(res.body).toEqual({ sentTo: "20*****@bu.ac.kr" }); // 코드나 챌린지는 응답에 없다
+    expect(res.body).toEqual({ sentTo: "ho*****@bu.ac.kr" }); // 코드나 챌린지는 응답에 없다
     expect(mails).toHaveLength(1);
-    expect(mails[0].to).toBe(`${me.user.studentId}@bu.ac.kr`);
     const wrong = String((Number(mailedCode()) + 1) % 1_000_000).padStart(6, "0");
     expect((await redeem(me.token, wrong)).status).toBe(403);
     expect((await redeem(me.token, mailedCode())).status).toBe(200);
   });
 
-  test("가입할 때 인증한 학교 이메일이 있으면 그 주소로 보내고, 다른 사람은 그 코드를 쓸 수 없다", async () => {
+  test("가입할 때 인증한 학교 이메일이 있으면 다른 주소를 넣어도 그 주소로만 보내고, 다른 사람은 그 코드를 쓸 수 없다", async () => {
     const me = await createUser({ schoolEmail: "hong.gd@bu.ac.kr" });
-    await firstDevice(me.token);
-    expect(mails[0].to).toBe("hong.gd@bu.ac.kr");
+    expect((await options(me.token)).schoolEmail).toBe("ho*****@bu.ac.kr");
+    expect((await firstDevice(me.token, PASSWORD, "thief@bu.ac.kr")).status).toBe(200);
+    expect(mails.map((m) => m.to)).toEqual(["hong.gd@bu.ac.kr"]);
     expect((await redeem((await createUser()).token, mailedCode())).status).toBe(403);
+    expect((await redeem(me.token, mailedCode())).status).toBe(200);
+    expect((await User.findById(me.id)).schoolEmail).toBe("hong.gd@bu.ac.kr");
+  });
+
+  test("학교 이메일이 등록되지 않은 계정은 학번 주소로 짐작하지 않고, 입력한 학교 이메일로 보내 코드를 맞히면 등록한다", async () => {
+    const me = await createUser(); // 학교 이메일 인증이 생기기 전에 가입한 계정
+    expect((await options(me.token)).schoolEmail).toBeNull();
+    const send = (email) => api(me.token).post(`${BASE}/devices/first`).send({ password: PASSWORD, email });
+    expect((await send(undefined)).status).toBe(400);
+    expect((await send("me@gmail.com")).status).toBe(400);
+    await createUser({ schoolEmail: "taken@bu.ac.kr" });
+    expect((await send("taken@bu.ac.kr")).status).toBe(400); // 다른 계정에 등록된 주소
+    expect(mails).toHaveLength(0);
+
+    const res = await send(" Real.Me@BU.ac.kr ");
+    expect(res.body).toEqual({ sentTo: "re*****@bu.ac.kr" });
+    expect(mails.map((m) => m.to)).toEqual(["real.me@bu.ac.kr"]);
+    // 코드를 맞히기 전에는 등록하지 않는다
+    expect((await User.findById(me.id)).schoolEmail).toBeUndefined();
+    expect((await redeem(me.token, mailedCode())).status).toBe(200);
+    const saved = await User.findById(me.id);
+    expect(saved.schoolEmail).toBe("real.me@bu.ac.kr");
+    expect(saved.schoolEmailVerifiedAt).toBeInstanceOf(Date);
+    expect((await options(me.token)).schoolEmail).toBe("re*****@bu.ac.kr");
+  });
+
+  test("관리자가 준 코드로 등록해도 학교 이메일은 바뀌지 않는다", async () => {
+    const me = await createUser();
+    await firstDevice(me.token); // 메일 코드는 쓰지 않고 관리자 코드만 쓴다
+    const { saveDeviceCode } = require("../utils/deviceCodes");
+    saveDeviceCode(me.id, "135790", { ttlMs: 60_000, first: true });
+    expect((await redeem(me.token, "135790")).status).toBe(200);
+    expect((await User.findById(me.id)).schoolEmail).toBeUndefined();
   });
 
   test("메일은 15분에 5번까지만 보낸다", async () => {

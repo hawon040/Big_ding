@@ -10,15 +10,22 @@ interface ActivityLockProps {
 }
 
 const linkClass = "border-0 bg-transparent p-0 text-[12px] leading-[14px] underline";
+// 학교 계정 아이디는 학번이 아닐 수 있다 (예: hong.gd@bu.ac.kr)
+const SCHOOL_EMAIL_RULE = /^[A-Za-z0-9._%+-]+@bu\.ac\.kr$/i;
 const secondary = { color: "var(--a-color-text-secondary)" } as const;
 
 // 내가 쓴 커뮤니티 글 잠금 화면 (마이페이지, 인증 시트 ActivityUnlockHost). 인증을 통과하면 서버가 열람권을 준다.
 export function ActivityLock({ title, description }: ActivityLockProps) {
   const {
-    support, busy, message, registration, isFirstDevice, codeSentTo, askForCode, backToUnlock, unlock, submitCode, submitPassword,
+    support, busy, message, registration, isFirstDevice, codeSentTo, schoolEmail,
+    askForCode, backToUnlock, unlock, submitCode, submitPassword,
   } = useActivityUnlock();
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  // 등록된 학교 이메일이 없는 계정(이메일 인증 전 가입)은 코드를 받을 학교 이메일을 입력한다
+  const needsEmail = schoolEmail === null;
+  const emailOk = SCHOOL_EMAIL_RULE.test(email.trim());
   const label = support?.ok ? support.label : "지문·Face ID로 열기";
   // 앱에서 얼굴 인식 기기로 확인되면 얼굴 아이콘, 그 밖(지문 기기·웹)에는 지문 아이콘
   const Icon = label.startsWith("Face ID") || label.startsWith("얼굴") ? ScanFace : Fingerprint;
@@ -31,7 +38,10 @@ export function ActivityLock({ title, description }: ActivityLockProps) {
         : codeSentTo === null ? "학교 이메일로 코드를 보내지 못했어요. 관리자에게 본인 확인을 받고, 관리자가 알려준 6자리 코드를 입력해주세요."
           : "학교 이메일이나 관리자에게 받은 6자리 코드를 입력해주세요.";
   const guide =
-    step === "first" ? `${description} 비밀번호를 확인하면 학교 이메일로 등록 코드를 보내드려요.`
+    step === "first"
+      ? needsEmail
+        ? `${description} 등록된 학교 이메일이 없어요. 내 학교 이메일로 등록 코드를 보내드리고, 코드를 확인하면 이 이메일이 계정에 등록돼요.`
+        : `${description} 비밀번호를 확인하면 ${schoolEmail ?? "학교 이메일"}로 등록 코드를 보내드려요.`
       : step === "code" ? codeGuide
         : step === "ready" ? "확인했어요. 지문·Face ID로 인증하면 이 기기가 등록돼요."
           : viaPhone ? `${description} 이 기기에는 지문·Face ID가 없어서, 등록한 휴대폰으로 QR 코드를 찍어 인증해요.`
@@ -60,7 +70,20 @@ export function ActivityLock({ title, description }: ActivityLockProps) {
       {unsupported ? (
         <p role="alert" className="m-0 text-[12px] leading-[16px]" style={{ color: "var(--a-color-danger)" }}>{unsupported}</p>
       ) : step === "first" ? (
-        <form className="flex w-full flex-col items-center gap-[8px]" onSubmit={(e) => { e.preventDefault(); submitPassword(password); }}>
+        <form className="flex w-full flex-col items-center gap-[8px]" onSubmit={(e) => { e.preventDefault(); submitPassword(password, email); }}>
+          {needsEmail && (
+            <TextField
+              label="학교 이메일"
+              placeholder="학교 이메일 (student@bu.ac.kr)"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              error={email.trim() && !emailOk ? "학교 이메일(@bu.ac.kr)을 입력해주세요." : null}
+            />
+          )}
           <TextField
             label="비밀번호"
             placeholder="비밀번호"
@@ -69,7 +92,7 @@ export function ActivityLock({ title, description }: ActivityLockProps) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          <PrimaryButton type="submit" loading={busy} disabled={!password}>학교 이메일로 코드 받기</PrimaryButton>
+          <PrimaryButton type="submit" loading={busy} disabled={!password || (needsEmail && !emailOk)}>학교 이메일로 코드 받기</PrimaryButton>
           <button type="button" onClick={askForCode} className={linkClass} style={secondary}>이미 받은 코드가 있어요</button>
         </form>
       ) : step === "code" ? (

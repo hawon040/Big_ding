@@ -117,12 +117,6 @@ const userSchema = new mongoose.Schema({
   //  - 웹/PWA: WebAuthn 공개키만 저장한다. 개인키는 휴대폰 보안 칩을 떠나지 않는다.
   //  - 휴대폰 앱: 앱에 저장된 무작위 비밀값의 해시(secretHash)만 저장한다.
   webauthnCredentials: {
-      // 생체 로그인용 기기 공개키 (내 글 잠금용과 분리)
-  loginCredentials: {
-    type: [{ _id: false, credentialId: String, publicKey: String, alg: Number, signCount: Number }],
-    select: false,
-    default: [],
-  },
     type: [{
       _id: false,
       credentialId: { type: String, required: true },
@@ -133,6 +127,12 @@ const userSchema = new mongoose.Schema({
       createdAt: { type: Date, default: Date.now },
       lastUsedAt: { type: Date },
     }],
+    select: false,
+    default: [],
+  },
+  // 생체 로그인용 기기 공개키 (routes/biometricLogin.js). 내 글 잠금용(webauthnCredentials)과 따로 둔다.
+  loginCredentials: {
+    type: [{ _id: false, credentialId: String, publicKey: String, alg: Number, signCount: Number }],
     select: false,
     default: [],
   },
@@ -159,21 +159,16 @@ const userSchema = new mongoose.Schema({
 
 }, { timestamps: true }); // createdAt, updatedAt 자동 생성
 
-userSchema.pre("save", async function (next) {
-  if (!this.isModified("password")) return next();
-  this.password = await bcrypt.hash(this.password, 10);
-  this.loginCredentials = [];
-  next();
-});
-
 // 피드/채팅/채팅목록 조회마다 "나를 차단한 사람" 목록을 찾기 위해 User.find({ blockedUsers: id })를
 // 자주 호출하므로 인덱스를 걸어둔다.
 userSchema.index({ blockedUsers: 1 });
 
-// 저장 전 비밀번호 자동 해시 암호화
+// 저장 전 비밀번호 자동 해시 암호화. 이 훅은 하나만 둔다 (두 개면 해시를 또 해시해서 로그인이 안 된다).
+// 비밀번호가 바뀌면 등록해 둔 생체 로그인 기기도 지운다.
 userSchema.pre("save", async function (next) {
   if (!this.isModified("password")) return next();
   this.password = await bcrypt.hash(this.password, 10);
+  if (!this.isNew) this.loginCredentials = [];
   next();
 });
 

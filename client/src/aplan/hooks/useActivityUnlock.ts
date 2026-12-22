@@ -128,6 +128,8 @@ export function useActivityUnlock() {
   const [isFirstDevice, setIsFirstDevice] = useState(false);
   // 첫 기기 코드를 보낸 학교 이메일. 아직 보내지 않았으면 undefined, 보내지 못했으면 null
   const [codeSentTo, setCodeSentTo] = useState<string | null | undefined>(undefined);
+  // 계정에 등록된 학교 이메일(가림). 아직 모르면 undefined, 등록된 주소가 없으면 null (첫 기기 등록 때 입력받는다)
+  const [schoolEmail, setSchoolEmail] = useState<string | null | undefined>(undefined);
   const optionsRef = useRef<{ data: UnlockOptions; at: number } | null>(null);
   const redeemedRef = useRef<DeviceRegistration | null>(null);
 
@@ -136,6 +138,7 @@ export function useActivityUnlock() {
     const data = await activityApi.options();
     optionsRef.current = { data, at: Date.now() };
     setIsFirstDevice(data.needsFirstDevice);
+    setSchoolEmail(data.schoolEmail ?? null);
     // 코드를 입력하는 중이면 비밀번호 입력으로 되돌리지 않는다
     if (data.needsFirstDevice && !redeemedRef.current) setRegistration((r) => r ?? "first");
     return data;
@@ -320,12 +323,18 @@ export function useActivityUnlock() {
     run(async () => {
       redeemedRef.current = (await activityApi.redeemDeviceCode(code)).register;
       setRegistration("ready");
+      // 입력한 학교 이메일로 받은 코드였다면 이제 그 주소가 등록됐으므로 다시 받아 둔다
+      if (schoolEmail === null) prefetch().catch(() => {});
     });
-  const submitPassword = (password: string) =>
+  // email: 등록된 학교 이메일이 없는 계정이 입력한 주소 (등록된 주소가 있으면 서버가 그 주소로만 보낸다)
+  const submitPassword = (password: string, email?: string) =>
     run(async () => {
-      setCodeSentTo((await activityApi.requestFirstDeviceCode(password)).sentTo);
+      setCodeSentTo((await activityApi.requestFirstDeviceCode(password, schoolEmail ? undefined : email?.trim())).sentTo);
       setRegistration("code");
     });
 
-  return { support, busy, message, registration, isFirstDevice, codeSentTo, askForCode, backToUnlock, unlock, submitCode, submitPassword };
+  return {
+    support, busy, message, registration, isFirstDevice, codeSentTo, schoolEmail,
+    askForCode, backToUnlock, unlock, submitCode, submitPassword,
+  };
 }

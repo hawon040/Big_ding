@@ -197,6 +197,8 @@ export interface UnlockOptions {
   needsFirstDevice: boolean;
   /** 이 기기가 등록된 기기인지. 등록된 기기가 하나도 없는 계정은 어느 기기나 true */
   isTrustedDevice: boolean;
+  /** 계정에 등록된 학교 이메일(일부 가림). null이면 첫 기기를 등록할 때 학교 이메일을 입력해 등록한다 */
+  schoolEmail: string | null;
 }
 export type UnlockProof =
   | { method: "native"; credentialId: string; secret: string }
@@ -211,9 +213,12 @@ export type NewDevice =
 export const activityApi = {
   options: () => api.get<UnlockOptions>("/users/me/unlock/options").then((r) => r.data),
   unlock: (proof: UnlockProof) => api.post<ActivityPass>("/users/me/unlock", proof).then((r) => r.data),
-  /** 첫 기기: 비밀번호를 확인하면 학교 이메일로 등록 코드가 간다. sentTo: 보낸 주소(일부 가림), 보내지 못했으면 null */
-  requestFirstDeviceCode: (password: string) =>
-    api.post<{ sentTo: string | null }>("/users/me/unlock/devices/first", { password }).then((r) => r.data),
+  /**
+   * 첫 기기: 비밀번호를 확인하면 학교 이메일로 등록 코드가 간다. sentTo: 보낸 주소(일부 가림), 보내지 못했으면 null.
+   * email은 등록된 학교 이메일이 없는 계정만 보낸다 (코드를 맞히면 그 주소가 계정에 등록된다).
+   */
+  requestFirstDeviceCode: (password: string, email?: string) =>
+    api.post<{ sentTo: string | null }>("/users/me/unlock/devices/first", { password, email }).then((r) => r.data),
   registerDevice: (device: NewDevice) => api.post<ActivityPass>("/users/me/unlock/devices", device).then((r) => r.data),
   /** 다른 기기를 추가할 때 그 기기에 입력할 6자리 코드 */
   createDeviceCode: () =>

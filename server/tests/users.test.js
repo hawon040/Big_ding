@@ -194,7 +194,13 @@ describe("회원가입·탈퇴", () => {
     delete process.env.GMAIL_APP_PASSWORD;
     delete process.env.SMTP_USER;
     delete process.env.SMTP_PASS;
-    const notConfigured = await api().post("/api/auth/school-email/send-code").send({ studentId: "20259999" });
+    // 이메일을 비우면 학번@bu.ac.kr로 짐작하지 않고 입력을 요구한다
+    const noEmail = await api().post("/api/auth/school-email/send-code").send({ studentId: "20259999" });
+    expect(noEmail.status).toBe(400);
+    const notConfigured = await api().post("/api/auth/school-email/send-code").send({
+      studentId: "20259999",
+      email: "freshman@bu.ac.kr",
+    });
     expect(notConfigured.status).toBe(503);
 
     // 아이디가 학번이 아닌 학교 계정도 형식 검사는 통과한다 (Gmail 설정이 없어 503)
@@ -218,6 +224,9 @@ describe("회원가입·탈퇴", () => {
     expect(reg.status).toBe(200);
     const created = await User.findOne({ studentId: "20258888" });
     expect(created.schoolEmail).toBe("someone0523@bu.ac.kr");
+    // 비밀번호는 한 번만 해시된다 (두 번 해시되면 가입한 비밀번호로 로그인하지 못한다)
+    const login = await api().post("/api/auth/login").send({ studentId: "20258888", password: "pw1234!!" });
+    expect(login.status).toBe(200);
   });
 
   test("회원가입에 학과·학년, 탈퇴 시 비밀번호 확인과 팔로우 카운트 정리", async () => {

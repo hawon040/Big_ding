@@ -142,7 +142,7 @@ router.post("/school-email/send-code", async (req, res) => {
     if (!/^\d{8}$/.test(studentId)) {
       return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
     }
-    const email = resolveSchoolEmail(req.body.email, studentId);
+    const email = resolveSchoolEmail(req.body.email);
     if (!email) {
       return res.status(400).json({ message: "학교 이메일(@bu.ac.kr)로만 인증할 수 있어요." });
     }
@@ -210,7 +210,7 @@ router.post("/school-email/verify-code", async (req, res) => {
     if (!/^\d{8}$/.test(studentId)) {
       return res.status(400).json({ message: "학번 8자리를 입력해주세요." });
     }
-    const email = resolveSchoolEmail(req.body.email, studentId);
+    const email = resolveSchoolEmail(req.body.email);
     if (!email) {
       return res.status(400).json({ message: "학교 이메일(@bu.ac.kr)로만 인증할 수 있어요." });
     }

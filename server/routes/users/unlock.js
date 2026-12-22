@@ -5,6 +5,7 @@
 // 로그인 정보를 훔친 사람이 자기 휴대폰의 지문으로 통과하지 못하도록 인증은 "등록된 기기"에서만 된다.
 //  - 첫 기기: 비밀번호를 다시 입력하면 학교 이메일로 6자리 코드를 보내고, 그 코드를 입력한 기기가 등록된다.
 //    비밀번호까지 털려도 학교 메일함을 열 수 없으면 등록하지 못한다. 메일을 못 받으면 관리자가 본인 확인 뒤 코드를 준다.
+//    학교 이메일이 등록되지 않은 계정(이메일 인증 전 가입)은 이때 학교 이메일을 입력하고, 코드를 맞히면 그 주소가 등록된다.
 //  - 다음 기기부터: 이미 등록된 기기에서 띄운 6자리 코드를 입력해야 등록된다.
 // 인증을 통과한 기기에는 열람권과 함께 기기 증표도 준다 (utils/trustedDevice.js).
 //
@@ -70,7 +71,7 @@ const grant = (userId, credentialId) => ({
 // isTrustedDevice: 이 기기가 등록된 기기로 확인됐는지
 router.get("/me/unlock/options", auth, async (req, res) => {
   try {
-    const { devices } = await loadDevices(req.user.id);
+    const { me, devices } = await loadDevices(req.user.id);
     res.json({
       unlock: {
         ...issueChallenge({ typ: "unlock", uid: req.user.id }),
@@ -79,17 +80,29 @@ router.get("/me/unlock/options", auth, async (req, res) => {
       appDeviceIds: devices.filter((d) => d.secretHash).map((d) => d.credentialId),
       needsFirstDevice: devices.length === 0,
       isTrustedDevice: (await loadTrust(req.user.id, req.headers["x-device-token"])).trusted,
+      // 계정에 등록된 학교 이메일(가림). null이면 첫 기기를 등록할 때 학교 이메일을 입력받는다
+      schoolEmail: me.schoolEmail ? maskEmail(me.schoolEmail) : null,
     });
   } catch (err) {
     v.handleError(res, err);
   }
 });
 
+// 첫 기기 등록 코드를 보낼 주소. 계정에 등록된 학교 이메일이 있으면 그 주소로만 보낸다 (입력한 주소는 쓰지 않는다).
+// 학교 이메일 인증이 생기기 전에 가입해 등록된 주소가 없으면 본인이 입력한 학교 이메일로 보내고,
+// 그 코드를 맞히면 계정에 등록한다 (redeem). 학교 계정 아이디는 학번이 아니므로 학번@bu.ac.kr로 짐작하지 않는다.
+// pending: 코드를 맞혔을 때 계정에 등록할 주소
+const firstDeviceMailTarget = async (me, rawEmail) => {
+  if (me.schoolEmail) return { to: me.schoolEmail, pending: null };
+  const to = resolveSchoolEmail(rawEmail);
+  if (!to) v.fail(rawEmail ? "학교 이메일(@bu.ac.kr)만 등록할 수 있어요." : "등록된 학교 이메일이 없어요. 학교 이메일(@bu.ac.kr)을 입력해주세요.");
+  if (await User.exists({ schoolEmail: to, _id: { $ne: me._id } })) v.fail("이미 다른 계정에 등록된 학교 이메일이에요.");
+  return { to, pending: to };
+};
+
 // 첫 기기 등록 코드를 학교 이메일로 보낸다. 보냈으면 가린 주소, 못 보냈으면 null을 돌려준다.
-// 학교 이메일 인증이 생기기 전에 가입한 계정은 저장된 주소가 없어서 학번 주소로 보낸다.
-const mailFirstDeviceCode = async (me) => {
-  const to = /^\d{8}$/.test(me.studentId) || me.schoolEmail ? resolveSchoolEmail(me.schoolEmail, me.studentId) : null;
-  if (!to || !mailConfigured()) return null;
+const mailFirstDeviceCode = async (me, { to, pending }) => {
+  if (!mailConfigured()) return null;
   const code = newCode();
   const warning = "본인이 요청하지 않았다면 누군가 내 비밀번호를 알고 있다는 뜻이에요. 코드를 아무에게도 알려주지 말고 바로 비밀번호를 바꿔주세요.";
   try {
@@ -103,15 +116,26 @@ const mailFirstDeviceCode = async (me) => {
     console.error("기기 등록 코드 메일 발송 실패:", err.code || "", err.message);
     return null;
   }
-  saveDeviceCode(me._id, code, { ttlMs: MAIL_CODE_TTL_MS, first: true });
+  saveDeviceCode(me._id, code, { ttlMs: MAIL_CODE_TTL_MS, first: true, email: pending });
   return maskEmail(to);
 };
 
-// POST /api/users/me/unlock/devices/first — { password }. 첫 기기 등록 코드를 학교 이메일로 보낸다.
+// 입력한 학교 이메일로 간 코드를 맞혔으면 그 메일함의 주인이므로 계정에 등록한다 (아직 등록된 주소가 없을 때만)
+const saveSchoolEmail = async (userId, email) => {
+  try {
+    await User.updateOne({ _id: userId, schoolEmail: null }, { $set: { schoolEmail: email, schoolEmailVerifiedAt: new Date() } });
+  } catch (err) {
+    if (err.code === 11000) throw new v.HttpError(409, "이미 다른 계정에 등록된 학교 이메일이에요.");
+    throw err;
+  }
+};
+
+// POST /api/users/me/unlock/devices/first — { password, email? }. 첫 기기 등록 코드를 학교 이메일로 보낸다.
+// email: 계정에 등록된 학교 이메일이 없을 때만 쓴다 (options의 schoolEmail이 null).
 // 응답 sentTo: 보낸 주소(가림). null이면 보내지 못한 것이므로 관리자에게 코드를 받아야 한다.
 router.post("/me/unlock/devices/first", auth, async (req, res) => {
   try {
-    const { password } = req.body || {};
+    const { password, email } = req.body || {};
     if (typeof password !== "string" || !password) v.fail("비밀번호를 입력해주세요.");
     const attemptKey = `unlock-password:${req.user.id}`;
     guardAttempts(attemptKey);
@@ -121,8 +145,9 @@ router.post("/me/unlock/devices/first", auth, async (req, res) => {
     resetAttempts(attemptKey);
     const { me, devices } = await loadDevices(req.user.id);
     if (devices.length) throw new v.HttpError(403, "이미 등록된 기기가 있어요. 등록된 기기에서 코드를 받아 입력해주세요.");
+    const target = await firstDeviceMailTarget(me, email);
     guardAttempts(`unlock-mail:${req.user.id}`); // 메일을 계속 보내게 만들지 못하게 한다
-    res.json({ sentTo: await mailFirstDeviceCode(me) });
+    res.json({ sentTo: await mailFirstDeviceCode(me, target) });
   } catch (err) {
     v.handleError(res, err);
   }
@@ -215,6 +240,7 @@ router.post("/me/unlock/devices/redeem", auth, async (req, res) => {
     const redeemed = redeemDeviceCode(req.user.id, req.body?.code);
     if (!redeemed) throw new v.HttpError(403, "코드가 맞지 않거나 만료됐어요. 새 코드를 받아 다시 입력해주세요.");
     resetAttempts(attemptKey);
+    if (redeemed.email) await saveSchoolEmail(req.user.id, redeemed.email);
     const { me } = await loadDevices(req.user.id);
     res.json({ register: issueRegistration(me, redeemed.first) });
   } catch (err) {

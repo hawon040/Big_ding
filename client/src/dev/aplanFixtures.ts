@@ -280,8 +280,9 @@ const routes: [RegExp, Handler][] = [
     appDeviceIds: [],
     needsFirstDevice: true,
     isTrustedDevice: true,
+    schoolEmail: null, // 학교 이메일 인증 전에 가입한 계정: 첫 기기 등록 때 학교 이메일을 입력한다
   })],
-  [/^\/users\/me\/unlock\/devices\/first$/, () => ({ sentTo: "20*****@bu.ac.kr" })],
+  [/^\/users\/me\/unlock\/devices\/first$/, () => ({ sentTo: "st*****@bu.ac.kr" })],
   [/^\/users\/me\/unlock\/devices\/redeem$/, () => ({
     register: { challenge: "AAAA", token: "preview", user: { id: "AAAA", name: sampleMe.studentId, displayName: sampleMe.nickname } },
   })],
